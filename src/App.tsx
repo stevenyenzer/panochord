@@ -4,20 +4,6 @@ import { HarmonyEngine } from "./audio/HarmonyEngine";
 import { DIATONIC_QUALITIES, type SuggestionInfo } from "./data/musicTheoryConstants";
 import './App.css';
 
-// Note frequencies moved to HarmonyEngine
-/* Note frequencies moved to HarmonyEngine
-const noteFrequencies: Record<string, number> = {
-  C3: 130.81, "C#3": 138.59, D3: 146.83, "D#3": 155.56, E3: 164.81,
-  F3: 174.61, "F#3": 185.0, G3: 196.0, "G#3": 207.65, A3: 220.0,
-  "A#3": 233.08, B3: 246.94,
-  C4: 261.63, "C#4": 277.18, D4: 293.66, "D#4": 311.13, E4: 329.63,
-  F4: 349.23, "F#4": 369.99, G4: 392.0, "G#4": 415.3, A4: 440.0,
-  "A#4": 466.16, B4: 493.88,
-  C5: 523.25, "C#5": 554.37, D5: 587.33, "D#5": 622.25, E5: 659.25,
-  F5: 698.46, "F#5": 739.99, G5: 783.99, "G#5": 830.61, A5: 880.0,
-  "A#5": 932.33, B5: 987.77,
-};
-*/
 
 // Dev-only logging helpers — stripped to no-ops in production builds
 const isDev = import.meta.env.DEV;
@@ -302,124 +288,6 @@ function getVisibleRoots(
   }
 }
 
-// Audio context management moved to HarmonyEngine
-/*
-let audioContext: AudioContext | null = null;
-let isAudioInitialized = false;
-let contextCreationTime = 0;
-let lastAudioPlayTime = 0;
-
-const MAX_CONTEXT_AGE = 2 * 60 * 1000;
-const MAX_SILENCE_TIME = 1.5 * 60 * 1000;
-*/
-
-// function shouldRecreateContext(): boolean { // moved to HarmonyEngine
-/*
-  if (!audioContext) return true;
-  
-  const now = Date.now();
-  
-  // Recreate if context is too old
-  if (now - contextCreationTime > MAX_CONTEXT_AGE) {
-    devLog('🔄 AudioContext is old, will recreate');
-    return true;
-  }
-  
-  // Recreate if too much time has passed since last audio play
-  if (lastAudioPlayTime > 0 && now - lastAudioPlayTime > MAX_SILENCE_TIME) {
-    devLog('🔄 AudioContext inactive too long, will recreate');
-    return true;
-  }
-  
-  // Recreate if context is in a bad state
-  if (audioContext.state === 'closed') {
-    devLog('🔄 AudioContext in bad state:', audioContext.state);
-    return true;
-  }
-  
-  return false;
-}
-*/
-
-// async function getAudioContext(): Promise<AudioContext> { // moved to HarmonyEngine
-/*
-  if (shouldRecreateContext()) {
-    // Clean up old context
-    if (audioContext && audioContext.state !== 'closed') {
-      try {
-        await audioContext.close();
-      } catch (e) {
-        console.warn('⚠️ Error closing old context:', e);
-      }
-    }
-    
-    // Create fresh context
-    devLog('🆕 Creating new AudioContext');
-    audioContext = new (window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext)();
-    contextCreationTime = Date.now();
-    isAudioInitialized = false;
-  }
-  
-  return audioContext!;
-}
-*/
-
-// initializeAudio function moved to HarmonyEngine
-
-// Old playChord function removed - HarmonyEngine handles all audio playback
-
-// Commented out for now - hiding these features
-// Manual context refresh function
-// async function refreshAudioContext() {
-//   devLog('🔄 Manually refreshing audio context...');
-//   audioContext = null;
-//   isAudioInitialized = false;
-//   await initializeAudio();
-//   devLog('✅ Audio context refreshed');
-// }
-
-// Enhanced diagnostic function
-// async function runAudioDiagnostics() {
-//   devLog('🔍 === AUDIO DIAGNOSTICS ===');
-//
-//   try {
-//     const ctx = await getAudioContext();
-//     devLog('🔍 AudioContext state:', ctx.state);
-//     devLog('🔍 AudioContext currentTime:', ctx.currentTime);
-//     devLog('🔍 AudioContext sampleRate:', ctx.sampleRate);
-//     devLog('🔍 AudioContext baseLatency:', ctx.baseLatency);
-//     devLog('🔍 AudioContext outputLatency:', ctx.outputLatency);
-//     devLog('🔍 Destination maxChannelCount:', ctx.destination.maxChannelCount);
-//     devLog('🔍 Destination channelCount:', ctx.destination.channelCount);
-//     devLog('🔍 Destination channelCountMode:', ctx.destination.channelCountMode);
-//     devLog('🔍 Context age:', Date.now() - contextCreationTime, 'ms');
-//     devLog('🔍 Last audio play:', lastAudioPlayTime > 0 ? Date.now() - lastAudioPlayTime + 'ms ago' : 'never');
-//     devLog('🔍 Browser:', navigator.userAgent.includes('Safari') ? 'Safari' : 'Other');
-//
-//     // Test with an audible tone
-//     devLog('🔍 Playing test tone...');
-//     const testOsc = ctx.createOscillator();
-//     const testGain = ctx.createGain();
-//
-//     testOsc.frequency.setValueAtTime(440, ctx.currentTime); // A4
-//     testGain.gain.setValueAtTime(0.1, ctx.currentTime);
-//     testGain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 1);
-//
-//     testOsc.connect(testGain).connect(ctx.destination);
-//     testOsc.start(ctx.currentTime);
-//     testOsc.stop(ctx.currentTime + 1);
-//
-//     devLog('🔍 Test tone should play for 1 second');
-//     devLog('🔍 === END DIAGNOSTICS ===');
-//
-//   } catch (error) {
-//     console.error('🔍 Diagnostics failed:', error);
-//   }
-// }
-
-// Safari-specific visibility change handler
-// Safari visibility handling moved to HarmonyEngine
-
 // Keep audio playback octaves unchanged - create separate display voicing
 function getDisplayVoicing(chord: string): string[] {
   const playbackNotes = chordVoicings[chord];
@@ -554,329 +422,6 @@ function getChordDisplayName(chordSymbol: string): string {
   return `${root} ${suffixName}`;
 }
 
-// Performance: Pre-computed chord tone cache moved to HarmonyEngine
-// const chordToneCache = new Map<string, string[]>();
-
-// function getChordTones(chord: string): string[] { // moved to HarmonyEngine
-/*
-  if (chordToneCache.has(chord)) {
-    return chordToneCache.get(chord)!;
-  }
-
-  const notes = chordVoicings[chord] || [];
-  const tones = notes.map(note => note.slice(0, -1)); // Remove octave
-  chordToneCache.set(chord, tones);
-  return tones;
-}
-
-*/
-
-
-
-// Remove unused function
-// function getChordQuality(chord: string): string {
-//   const root = getChordRoot(chord);
-//   return chord.substring(root.length);
-// }
-
-// function getScaleDegree(chordRoot: string, keyRoot: string, scale: number[]): number { // moved to HarmonyEngine
-/*
-  const chromaticDistance = (semitones.indexOf(chordRoot) - semitones.indexOf(keyRoot) + 12) % 12;
-  const scaleIndex = scale.indexOf(chromaticDistance);
-  return scaleIndex !== -1 ? scaleIndex + 1 : -1;
-}
-*/
-
-// Helper function moved to HarmonyEngine
-// function getCommonTonesCount(chord1: string, chord2: string): number {
-/*
-  const tones1 = getChordTones(chord1);
-  const tones2 = getChordTones(chord2);
-  return tones1.filter(tone => tones2.includes(tone)).length;
-}
-*/
-
-// Helper function moved to HarmonyEngine
-// function countStepwiseVoiceMovements(chord1: string, chord2: string): number {
-/*
-  const notes1 = chordVoicings[chord1] || [];
-  const notes2 = chordVoicings[chord2] || [];
-
-  let stepwiseCount = 0;
-  notes1.forEach(note1 => {
-    const pitch1 = semitones.indexOf(note1.slice(0, -1));
-    notes2.forEach(note2 => {
-      const pitch2 = semitones.indexOf(note2.slice(0, -1));
-      const interval = Math.abs(pitch2 - pitch1);
-      if (interval === 1 || interval === 2) stepwiseCount++;
-    });
-  });
-
-  return Math.min(stepwiseCount, 2); // Cap at 2 to avoid over-weighting
-}
-*/
-
-// Calculate strength/priority of a chord suggestion
-// function calculateSuggestionStrength( // moved to HarmonyEngine
-/*
-  chordName: string,
-  suggestionType: string,
-  lastChord: string,
-  keyRoot: string,
-  mode: "major" | "minor",
-  scale: number[]
-): { score: number; label: string } {
-  const chordRoot = getChordRoot(chordName);
-  const lastRoot = getChordRoot(lastChord);
-  const currentDegree = getScaleDegree(chordRoot, keyRoot, scale);
-  const lastDegree = getScaleDegree(lastRoot, keyRoot, scale);
-
-  // Suppress unused parameter warning
-  void mode;
-
-  if (suggestionType === "functional") {
-    // Primary functional relationships (strongest)
-    if (lastDegree === 5 && currentDegree === 1) return { score: 100, label: "V→I" };
-    if (lastDegree === 4 && currentDegree === 5) return { score: 95, label: "IV→V" };
-    if (lastDegree === 2 && currentDegree === 5) return { score: 90, label: "ii→V" };
-    if (lastDegree === 4 && currentDegree === 1) return { score: 85, label: "IV→I" };
-
-    // Secondary functional relationships
-    if (lastDegree === 1 && currentDegree === 5) return { score: 70, label: "I→V" };
-    if (lastDegree === 1 && currentDegree === 4) return { score: 70, label: "I→IV" };
-    if (lastDegree === 6 && currentDegree === 4) return { score: 65, label: "vi→IV" };
-    if (lastDegree === 6 && currentDegree === 2) return { score: 65, label: "vi→ii" };
-    if (lastDegree === 7 && currentDegree === 1) return { score: 60, label: "vii°→I" };
-    if (lastDegree === 3 && currentDegree === 6) return { score: 55, label: "iii→vi" };
-
-    // Default functional
-    return { score: 50, label: "" };
-  }
-
-  if (suggestionType === "voice-leading") {
-    const commonTones = getCommonTonesCount(lastChord, chordName);
-    const stepwiseVoices = countStepwiseVoiceMovements(lastChord, chordName);
-
-    // More common tones = higher score
-    const baseScore = commonTones * 20;
-    // Bonus for stepwise motion in other voices
-    const stepwiseBonus = stepwiseVoices * 5;
-
-    return {
-      score: baseScore + stepwiseBonus,
-      label: `${commonTones}CT`
-    };
-  }
-
-  if (suggestionType === "chromatic") {
-    // Chromatic approaches are moderate strength
-    return { score: 40, label: "chr" };
-  }
-
-  if (suggestionType === "modal") {
-    // Modal interchange is interesting but lower priority
-    return { score: 35, label: "modal" };
-  }
-
-  return { score: 0, label: "" };
-}
-*/
-
-// Performance: Pre-compute functional relationships from music theory
-// These are the most common and strong harmonic progressions in major and minor keys
-// const functionalRelationships = { // moved to HarmonyEngine
-/*
-  major: [
-    [5, 1], [4, 1], [1, 4], [1, 5], [6, 4], [2, 5], // Strong moves: V→I, IV→I, I→IV, I→V, vi→IV, ii→V
-    [7, 1], [7, 3], // Leading tone moves: vii°→I, vii°→iii
-    [1, 6], [4, 5], [5, 6], [3, 6], [2, 3] // Secondary moves: I→vi, IV→V, V→vi, iii→vi, ii→iii
-  ],
-  minor: [
-    [5, 1], [4, 1], [7, 1], [1, 4], [6, 4], // Strong moves: v→i, iv→i, VII→i, i→iv, VI→iv
-    [2, 5], [7, 3], // Additional moves: ii°→v, VII→III
-    [1, 6], [1, 7], [4, 5], [1, 3] // Secondary moves: i→VI, i→VII, iv→v, i→III
-  ]
-} as const;
-*/
-
-// function analyzeChordSuggestions( // moved to HarmonyEngine
-/*
-  recentChords: string[],
-  keyRoot: string,
-  mode: "major" | "minor",
-  scale: number[],
-  suggestionCacheRef: React.MutableRefObject<Map<string, Record<string, SuggestionInfo>>>,
-  commonTonesCacheRef: React.MutableRefObject<Map<string, number>>
-): Record<string, SuggestionInfo> {
-  if (recentChords.length === 0) return {};
-
-  devLog('🎯 ANALYZING SUGGESTIONS for:', recentChords, 'in', keyRoot, mode);
-
-  // Create cache key for memoization
-  const cacheKey = `${recentChords.join(',')}|${keyRoot}|${mode}`;
-
-  if (suggestionCacheRef.current.has(cacheKey)) {
-    const cached = suggestionCacheRef.current.get(cacheKey)!;
-    devLog('📋 Using cached suggestions:', cached);
-    return cached;
-  }
-
-  const lastChord = recentChords[recentChords.length - 1];
-  const keyIndex = semitones.indexOf(keyRoot);
-  const lastScaleDegree = getScaleDegree(getChordRoot(lastChord), keyRoot, scale);
-
-  devLog('🎼 Last chord:', lastChord, 'Scale degree:', lastScaleDegree);
-
-  // Collect all potential suggestions with scores
-  const allSuggestions: Array<{
-    chord: string;
-    type: string;
-    score: number;
-    label: string;
-  }> = [];
-
-  // Use pre-computed relationships
-  const relationships = functionalRelationships[mode];
-
-  // Helper function to check for chromatic approach
-  function isChromaticApproach(fromChord: string, toChord: string): boolean {
-    const fromRoot = getChordRoot(fromChord);
-    const toRoot = getChordRoot(toChord);
-    const fromIndex = semitones.indexOf(fromRoot);
-    const toIndex = semitones.indexOf(toRoot);
-    const distance = Math.abs((toIndex - fromIndex + 12) % 12);
-    return distance === 1 || distance === 11;
-  }
-
-  // Helper function for common tones (memoized)
-  function hasCommonTones(chord1: string, chord2: string): number {
-    const key = `${chord1}|${chord2}`;
-    if (commonTonesCacheRef.current.has(key)) {
-      return commonTonesCacheRef.current.get(key)!;
-    }
-    const tones1 = getChordTones(chord1);
-    const tones2 = getChordTones(chord2);
-    const commonCount = tones1.filter(tone => tones2.includes(tone)).length;
-    if (commonTonesCacheRef.current.size > 500) {
-      commonTonesCacheRef.current.clear();
-    }
-    commonTonesCacheRef.current.set(key, commonCount);
-    return commonCount;
-  }
-
-  // Analyze all possible chord roots
-  semitones.forEach((root) => {
-    chordTypes.forEach((suffix) => {
-      const chordName = root + (suffix === "" ? "" : suffix);
-      if (!chordVoicings[chordName]) return;
-
-      let suggestionType = "";
-      const currentScaleDegree = getScaleDegree(root, keyRoot, scale);
-      const isInScale = currentScaleDegree !== -1;
-
-      if (isInScale) {
-        // Check functional relationships
-        const isStrongFunctional = relationships.some(
-          ([from, to]) => lastScaleDegree === from && currentScaleDegree === to
-        );
-
-        if (isStrongFunctional) {
-          suggestionType = "functional";
-        } else {
-          // Check voice-leading
-          const commonTones = hasCommonTones(lastChord, chordName);
-          if (commonTones >= 2) {
-            suggestionType = "voice-leading";
-          }
-        }
-      } else {
-        // Non-diatonic chords
-        if (isChromaticApproach(lastChord, chordName)) {
-          suggestionType = "chromatic";
-        } else {
-          // Check modal interchange
-          const chromaticDistance = (semitones.indexOf(root) - keyIndex + 12) % 12;
-          let isCommonBorrowed = false;
-          if (mode === "major") {
-            isCommonBorrowed = [1, 3, 5, 8, 10].includes(chromaticDistance);
-          } else {
-            isCommonBorrowed = [2, 4, 9, 11].includes(chromaticDistance);
-          }
-          if (isCommonBorrowed) {
-            suggestionType = "modal";
-          }
-        }
-      }
-
-      if (suggestionType) {
-        const { score, label } = calculateSuggestionStrength(
-          chordName,
-          suggestionType,
-          lastChord,
-          keyRoot,
-          mode,
-          scale
-        );
-
-        allSuggestions.push({
-          chord: chordName,
-          type: suggestionType,
-          score,
-          label
-        });
-      }
-    });
-  });
-
-  // Sort by score and limit by type
-  const functionalSuggestions = allSuggestions
-    .filter(s => s.type === "functional")
-    .sort((a, b) => b.score - a.score)
-    .slice(0, 4); // Top 4 functional
-
-  const voiceLeadingSuggestions = allSuggestions
-    .filter(s => s.type === "voice-leading")
-    .sort((a, b) => b.score - a.score)
-    .slice(0, 4); // Top 4 voice-leading
-
-  const chromaticSuggestions = allSuggestions
-    .filter(s => s.type === "chromatic")
-    .sort((a, b) => b.score - a.score)
-    .slice(0, 2); // Top 2 chromatic
-
-  const modalSuggestions = allSuggestions
-    .filter(s => s.type === "modal")
-    .sort((a, b) => b.score - a.score)
-    .slice(0, 2); // Top 2 modal
-
-  devLog('📊 SUGGESTION COUNTS:');
-  devLog('🔴 Functional:', functionalSuggestions.length);
-  devLog('🔵 Voice-leading:', voiceLeadingSuggestions.length);
-  devLog('🟡 Chromatic:', chromaticSuggestions.length);
-  devLog('🟣 Modal:', modalSuggestions.length);
-
-  // Combine into final suggestions object
-  const suggestions: Record<string, SuggestionInfo> = {};
-
-  [...functionalSuggestions, ...voiceLeadingSuggestions, ...chromaticSuggestions, ...modalSuggestions]
-    .forEach(({ chord, type, score, label }) => {
-      suggestions[chord] = {
-        type,
-        score,
-        label,
-        priority: score >= 80 ? 'primary' : score >= 50 ? 'secondary' : 'tertiary'
-      };
-    });
-
-  // Cache and return
-  if (suggestionCacheRef.current.size > 100) {
-    suggestionCacheRef.current.clear();
-  }
-  suggestionCacheRef.current.set(cacheKey, suggestions);
-
-  return suggestions;
-}
-*/
 
 // debouncedUpdateSuggestions function removed - HarmonyEngine handles all suggestions
 
@@ -960,15 +505,8 @@ function getEmotionalAnimation(suggestion: SuggestionInfo | undefined): {
   icon?: string
 } {
   if (!suggestion) {
-    devLog('🔍 No suggestion provided to getEmotionalAnimation');
     return { animationClass: '' };
   }
-
-  devLog('🎭 getEmotionalAnimation called with:', {
-    type: suggestion.type,
-    label: suggestion.label,
-    priority: suggestion.priority
-  });
 
   // Map suggestion types and labels to animations
   if (suggestion.type === 'functional') {
@@ -1086,22 +624,7 @@ const ChordButton = React.memo(({
     getChordButtonStyle(chordName, suggestions, suggestionsEnabled);
   const suggestion = suggestions[chordName];
   const { animationClass, icon } = getEmotionalAnimation(suggestion);
-
-  // Debug logging for animation application
-  React.useEffect(() => {
-    if (suggestion && suggestionsEnabled && showAnimations) {
-      devLog(`🎬 ChordButton "${chordName}" animation state:`, {
-        hasSuggestion: !!suggestion,
-        suggestionsEnabled,
-        showAnimations,
-        animationClass,
-        icon,
-        suggestionType: suggestion?.type,
-        suggestionLabel: suggestion?.label,
-        finalClassName: suggestionsEnabled && showAnimations ? animationClass : 'none'
-      });
-    }
-  }, [chordName, suggestion, suggestionsEnabled, showAnimations, animationClass, icon]);
+  const useAnimation = Boolean(suggestionsEnabled && showAnimations && animationClass);
 
   return (
     <div className="relative">
@@ -1115,26 +638,9 @@ const ChordButton = React.memo(({
         onClick={handleClick}
         onMouseEnter={handleMouseEnter}
         onMouseLeave={onMouseLeave}
-        className={(() => {
-          const classes = `px-3 py-2 rounded-lg text-base font-semibold border border-transparent relative ${
-            suggestionsEnabled && showAnimations && animationClass ? '' : 'transition'
-          } ${
-            isActive
-              ? "bg-blue-500 scale-95"
-              : buttonStyle
-          } ${suggestionsEnabled && showAnimations && animationClass ? animationClass : ''}`;
-
-          // Log the final className for buttons with animations
-          if (suggestionsEnabled && showAnimations && animationClass) {
-            devLog(`🎨 Final className for "${chordName}":`, {
-              animationClass,
-              fullClassName: classes,
-              hasAnimation: classes.includes(animationClass)
-            });
-          }
-
-          return classes;
-        })()}
+        className={`px-3 py-2 rounded-lg text-base font-semibold border border-transparent relative ${
+          useAnimation ? animationClass : 'transition'
+        } ${isActive ? "bg-blue-500 scale-95" : buttonStyle}`}
         title={
           showChordNames && !hoveredChord
             ? `${getChordDisplayName(displayName || chordName)}${
@@ -1203,46 +709,6 @@ interface ChordHistoryEntry {
 }
 
 // Legend component to explain color coding
-// Toggle Switch Component (2-way) - Currently unused, kept for future use
-/*
-function ToggleSwitch({
-  checked,
-  onChange,
-  leftLabel,
-  rightLabel
-}: {
-  checked: boolean;
-  onChange: (checked: boolean) => void;
-  leftLabel: string;
-  rightLabel: string;
-}) {
-  return (
-    <div className="flex items-center justify-between text-xs">
-      <span className={checked ? "text-gray-500" : "text-white"}>
-        {leftLabel}
-      </span>
-      <button
-        onClick={() => onChange(!checked)}
-        className={`
-          relative inline-flex h-6 w-11 items-center rounded-full
-          transition-colors focus:outline-none focus:ring-2 focus:ring-blue-500
-          ${checked ? 'bg-gray-600' : 'bg-blue-600'}
-        `}
-      >
-        <span
-          className={`
-            inline-block h-4 w-4 transform rounded-full bg-white transition-transform
-            ${checked ? 'translate-x-6' : 'translate-x-1'}
-          `}
-        />
-      </button>
-      <span className={checked ? "text-white" : "text-gray-500"}>
-        {rightLabel}
-      </span>
-    </div>
-  );
-}
-*/
 
 // 3-Way Toggle Component
 function ThreeWayToggle({
@@ -1392,35 +858,6 @@ export default function App() {
 
     const handleSuggestionsUpdated = ({ suggestions }: { suggestions: Record<string, SuggestionInfo> }) => {
       devLog('🎯 React received suggestions update:', Object.keys(suggestions).length, 'suggestions');
-
-      // Debug: Log detailed suggestion info
-      const suggestionsWithAnimations = Object.entries(suggestions).filter(([_, s]) => {
-        const { animationClass } = getEmotionalAnimation(s);
-        return animationClass !== '';
-      });
-
-      devLog('🎬 Suggestions that should animate:', {
-        total: Object.keys(suggestions).length,
-        withAnimations: suggestionsWithAnimations.length,
-        details: suggestionsWithAnimations.map(([chord, s]) => ({
-          chord,
-          type: s.type,
-          label: s.label,
-          animation: getEmotionalAnimation(s).animationClass,
-          icon: getEmotionalAnimation(s).icon
-        }))
-      });
-
-      // DEBUG: Check specifically for Amin V→vi
-      if (suggestions['Amin']) {
-        devLog('✅ Amin suggestion found:', suggestions['Amin']);
-      }
-
-      // Performance monitoring: Log cache stats periodically
-      if (Math.random() < 0.1) { // 10% chance to log stats
-        const stats = harmonyEngine.getCacheStats();
-        devLog('📊 HarmonyEngine cache stats:', stats);
-      }
 
       setChordSuggestions(suggestions);
     };
@@ -1665,18 +1102,6 @@ export default function App() {
                 makeSuggestions,
                 isDiatonic  // Pass the diatonic flag
               );
-
-              // Debug log for first few chord buttons to see props
-              if (Math.random() < 0.01) { // Log 1% of buttons to avoid spam
-                devLog('🔧 ChordButton props:', {
-                  chordName,
-                  hasSuggestion: !!chordSuggestions[chordName],
-                  makeSuggestions,
-                  showAnimations,
-                  isDiatonic,  // Add to debug log
-                  suggestionDetails: chordSuggestions[chordName]
-                });
-              }
 
               return (
                 <ChordButton

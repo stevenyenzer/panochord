@@ -2,7 +2,11 @@ import React, { useState, useEffect } from 'react';
 import type { SuggestionInfo } from '../data/musicTheoryConstants';
 
 // Stub for debugging component - not actively used in app
-const HARMONIC_RELATIONSHIPS: Record<string, any> = {};
+interface ChordRelationship {
+  tension?: number;
+  suggestions?: Record<string, SuggestionInfo>;
+}
+const HARMONIC_RELATIONSHIPS: Record<string, Record<string, ChordRelationship>> = {};
 
 interface DebugStats {
   totalKeys: number;
