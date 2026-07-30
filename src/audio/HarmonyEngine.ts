@@ -8,6 +8,12 @@ import {
   SEMITONES,
   type SuggestionInfo
 } from '../data/musicTheoryConstants';
+import {
+  buildDefaultVoicing,
+  chooseVoicing,
+  noteToFrequency,
+  pitchesToNotes
+} from './voiceLeading';
 
 // iOS 17+ Audio Session API (not yet in TypeScript's lib.dom.d.ts)
 interface AudioSession {
@@ -180,6 +186,14 @@ export class HarmonyEngine {
   };
 
   private octaveOffset: number = 0; // -2 to +2 range for octave shifting
+
+  // Automatic voice-leading voicing: when enabled, each chord is voiced as the
+  // inversion/octave placement closest to the previously sounded voicing
+  // (common tones held, other voices moving minimally) instead of always root
+  // position. Pitches are stored offset-free (0 = C3) so the global octave
+  // shift composes on top.
+  private voiceLeadingEnabled: boolean = true;
+  private lastVoicingPitches: number[] | null = null;
 
   constructor() {
     this.setupAudioSession();
@@ -646,11 +660,13 @@ export class HarmonyEngine {
 
       // CRITICAL FOR SAFARI: Play audio immediately while still in user gesture
       // Don't wait for initialization - play NOW
-      const notes = this.buildChordVoicing(chordName);
-      if (!notes || notes.length === 0) {
+      const voicingPitches = this.buildVoicingPitches(chordName);
+      const notes = pitchesToNotes(voicingPitches, this.octaveOffset);
+      if (notes.length === 0) {
         devWarn(`No voicing for chord: ${chordName}`);
         return;
       }
+      this.lastVoicingPitches = voicingPitches;
 
       // Get the audio context we're using (guaranteed non-null at this point)
       const audioCtx = this.audioContext;
@@ -683,7 +699,9 @@ export class HarmonyEngine {
 
       // CRITICAL FOR SAFARI: Create and start oscillators synchronously
       notes.forEach((note, index) => {
-        const freq = NOTE_FREQUENCIES[note];
+        // The static table only spans C3–B5; voice-led voicings and octave
+        // offsets leave that range, so fall back to computing the frequency.
+        const freq = NOTE_FREQUENCIES[note] ?? noteToFrequency(note);
         devLog(`🎼 Note ${index + 1}: ${note} = ${freq}Hz`);
 
         if (!freq) {
@@ -837,20 +855,30 @@ export class HarmonyEngine {
 
   // playAudioChord method removed - audio playback now happens synchronously in playChord for Safari compatibility
 
-  private buildChordVoicing(chordName: string): string[] {
-    const root = this.getChordRoot(chordName);
-    const quality = this.getChordType(chordName);
+  private buildVoicingPitches(chordName: string): number[] {
+    return this.voiceLeadingEnabled
+      ? chooseVoicing(chordName, this.lastVoicingPitches)
+      : buildDefaultVoicing(chordName);
+  }
 
-    const rootIndex = SEMITONES.indexOf(root);
-    const intervals = CHORD_INTERVALS[quality] || CHORD_INTERVALS[''];
+  /**
+   * The voicing this chord would sound with right now, given the previously
+   * played chord — without playing it or advancing state. Offset-free note
+   * names (base octave 3) for the notation display.
+   */
+  getProspectiveVoicing(chordName: string): string[] {
+    return pitchesToNotes(this.buildVoicingPitches(chordName));
+  }
 
-    return intervals.map((semitones) => {
-      const pitchIndex = rootIndex + semitones;
-      const octaveShift = Math.floor(pitchIndex / 12);
-      const noteName = SEMITONES[pitchIndex % 12];
-      const octave = 3 + octaveShift + this.octaveOffset;
-      return noteName + octave;
-    });
+  setVoiceLeading(enabled: boolean): void {
+    // lastVoicingPitches is kept, so re-enabling continues smoothly from the
+    // most recently played chord.
+    this.voiceLeadingEnabled = enabled;
+    devLog(`🎼 Voice-leading voicing ${enabled ? 'enabled' : 'disabled'}`);
+  }
+
+  getVoiceLeading(): boolean {
+    return this.voiceLeadingEnabled;
   }
 
   setKey(key: string, mode: 'major' | 'minor' | 'harmonic-minor'): void {
@@ -890,6 +918,7 @@ export class HarmonyEngine {
 
   clearHistory(): void {
     this.currentContext.history = [];
+    this.lastVoicingPitches = null; // Voicing restarts from the default register
     this.suggestionCache.clear(); // Clear cache since history affects suggestions
 
     this.emit('tension-changed', { tension: 0.1 });
