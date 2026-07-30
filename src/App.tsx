@@ -18,7 +18,7 @@ const roots = [...semitones];
 // chord voicings, note frequencies, the HarmonyEngine) depends on it. Respelling
 // happens purely on the way to the screen.
 
-// In a flat key, every sharp accidental is respelled as its flat equivalent.
+// The flat equivalent of each sharp name. Naturals are absent and never change.
 const FLAT_SPELLINGS: Record<string, string> = {
   "C#": "Db",
   "D#": "Eb",
@@ -27,19 +27,16 @@ const FLAT_SPELLINGS: Record<string, string> = {
   "A#": "Bb"
 };
 
-// Keys notated with flats, by internal (sharp) name.
-// F# is deliberately treated as a sharp key: F# major (6 sharps) is far more
-// common in songwriting than Gb major, and spelling it flat would render Cb as
-// a second B-named note.
-const FLAT_KEYS = new Set(["F", "A#", "D#", "G#", "C#"]);
-
-// How each key is labelled in the key selector. Users expect Eb, not D#.
-const KEY_DISPLAY_NAMES: Record<string, string> = {
-  "C#": "Db",
-  "D#": "Eb",
-  "G#": "Ab",
-  "A#": "Bb"
-};
+// Chromatic distances (in semitones from the key root) whose conventional
+// spelling is a *lowered* degree, and therefore takes a flat, in a major key:
+// bII, bIII, bVI, bVII. Distance 6 is deliberately absent — it is #IV, a raised
+// degree, and stays sharp.
+//
+// Minor keys need no equivalent set. Their non-diatonic roots are borrowed from
+// the parallel major and so are *raised* degrees (C# in A minor is the borrowed
+// III, not Db), which the sharp default already spells correctly. This is the
+// case a uniform per-key note table gets wrong.
+const LOWERED_CHROMATIC_DEGREES = new Set([1, 3, 8, 10]);
 
 // Split a chord symbol into its root and quality suffix.
 function splitChordSymbol(chordSymbol: string): { root: string; quality: string } {
@@ -49,21 +46,56 @@ function splitChordSymbol(chordSymbol: string): { root: string; quality: string 
   return { root, quality: chordSymbol.slice(root.length) };
 }
 
+// Whether a key's signature is written with flats, derived from the circle of
+// fifths rather than listed. Root index = (7 * position) mod 12, and 7 is its own
+// inverse mod 12, so position = (7 * root) mod 12. Positions 1-6 are sharp keys,
+// 7-11 are flat keys. Minor keys take their relative major's signature.
+//
+// Position 6 resolves to sharps, making F# major and D# minor sharp keys: Gb
+// major has to spell its 4th degree Cb, a second B-named note, whereas F# major's
+// only wart is E# rendering as F.
+function keyUsesFlats(keyRoot: string, mode: "major" | "minor"): boolean {
+  const rootIndex = semitones.indexOf(keyRoot);
+  const relativeMajor = mode === "major" ? rootIndex : (rootIndex + 3) % 12;
+  return ((relativeMajor * 7) % 12) > 6;
+}
+
 // Get the proper enharmonic spelling for a note in a given key.
-function getEnharmonicSpelling(note: string, keyRoot: string): string {
-  if (!FLAT_KEYS.has(keyRoot)) return note;
-  return FLAT_SPELLINGS[note] || note;
+// Spelling is derived from the note's function, not from a per-key note table:
+// a diatonic root follows the key signature, while a non-diatonic root follows
+// whether its degree is lowered or raised. One rule covers all twenty-four keys.
+function getEnharmonicSpelling(note: string, keyRoot: string, mode: "major" | "minor"): string {
+  const flatName = FLAT_SPELLINGS[note];
+  if (!flatName) return note; // A natural note has nothing to respell
+
+  const distance = (semitones.indexOf(note) - semitones.indexOf(keyRoot) + 12) % 12;
+
+  // A minor key's signature is its *natural* minor scale — harmonic minor's
+  // raised 7th is an accidental outside the signature, which is why G# stays
+  // sharp in A harmonic minor while Bb still reads as Bb in C harmonic minor.
+  const signatureScale = mode === "major" ? majorScale : minorScale;
+
+  if (signatureScale.includes(distance)) {
+    return keyUsesFlats(keyRoot, mode) ? flatName : note;
+  }
+
+  return mode === "major" && LOWERED_CHROMATIC_DEGREES.has(distance) ? flatName : note;
 }
 
-// Respell a whole chord symbol for display, e.g. ("A#min", "D#") -> "Bbmin".
-function getChordSymbolInKey(chordSymbol: string, keyRoot: string): string {
+// Respell a whole chord symbol for display, e.g. ("A#min", "C") -> "Bbmin".
+function getChordSymbolInKey(
+  chordSymbol: string,
+  keyRoot: string,
+  mode: "major" | "minor"
+): string {
   const { root, quality } = splitChordSymbol(chordSymbol);
-  return getEnharmonicSpelling(root, keyRoot) + quality;
+  return getEnharmonicSpelling(root, keyRoot, mode) + quality;
 }
 
-// Label for a key in the selector, e.g. "D#" -> "Eb".
-function getKeyDisplayName(keyRoot: string): string {
-  return KEY_DISPLAY_NAMES[keyRoot] || keyRoot;
+// Label for a key in the selector, e.g. "D#" -> "Eb" in major, "D#" in minor.
+// The key root sits at distance 0, so this is just the key-signature branch.
+function getKeyDisplayName(keyRoot: string, mode: "major" | "minor"): string {
+  return getEnharmonicSpelling(keyRoot, keyRoot, mode);
 }
 
 // Helper function to check if a chord is diatonic (both root AND quality) in the current key.
@@ -706,6 +738,8 @@ interface ChordHistoryEntry {
   id: string;
   /** Key the chord was played in, so its spelling stays correct if the key changes. */
   keyRoot: string;
+  /** Mode it was played in — spelling depends on it (Eb major vs D# minor). */
+  keyMode: "major" | "minor";
 }
 
 // Legend component to explain color coding
@@ -850,7 +884,8 @@ export default function App() {
         chord,
         timestamp,
         id: crypto.randomUUID(),
-        keyRoot: harmonyEngine.getCurrentKey().key
+        keyRoot: harmonyEngine.getCurrentKey().key,
+        keyMode: harmonyEngine.getCurrentKey().mode === 'major' ? 'major' : 'minor'
       };
 
       setChordHistory(prev => [...prev, newEntry].slice(-10)); // Limit history size
@@ -1072,7 +1107,7 @@ export default function App() {
           function renderChordButtons(root: string) {
             const chordInfo = filteredChromaticMapping.find(c => c.root === root);
             // Get proper enharmonic spelling for display
-            const displayRoot = getEnharmonicSpelling(root, selectedKey);
+            const displayRoot = getEnharmonicSpelling(root, selectedKey, mode);
 
             // Companion to the visibleRoots union above: a suggestion can also
             // name a *quality* the current display mode hides (e.g. the
@@ -1185,7 +1220,7 @@ export default function App() {
                   a musician expects (Eb rather than D#). */}
               {roots.map((r) => (
                 <option key={r} value={r}>
-                  {getKeyDisplayName(r)}
+                  {getKeyDisplayName(r, mode)}
                 </option>
               ))}
             </select>
@@ -1358,7 +1393,7 @@ export default function App() {
                 const reverseIndex = chordHistory.length - 1 - index;
                 const opacity = Math.max(0.1, 1 - (reverseIndex * 0.12));
                 const isNewest = index === chordHistory.length - 1;
-                const entryDisplayName = getChordSymbolInKey(entry.chord, entry.keyRoot);
+                const entryDisplayName = getChordSymbolInKey(entry.chord, entry.keyRoot, entry.keyMode);
 
                 return (
                   <div key={entry.id} className="relative">
