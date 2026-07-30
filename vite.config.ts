@@ -8,5 +8,17 @@ export default defineConfig({
     outDir: "dist",
     assetsDir: "assets",
     sourcemap: false, // Disable source maps for production
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          // Split VexFlow into separate chunks
+          'vexflow-core': ['vexflow'],
+          // Split React and DOM libraries
+          'react-vendor': ['react', 'react-dom'],
+        },
+      },
+    },
+    // Increase chunk size warning limit for music notation library
+    chunkSizeWarningLimit: 1200,
   },
 });

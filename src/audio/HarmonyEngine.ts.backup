@@ -1,0 +1,518 @@
+import { HARMONIC_RELATIONSHIPS, type SuggestionInfo } from '../data/harmonicRelationships';
+
+// Note frequencies (A4 = 440Hz)
+const noteFrequencies: Record<string, number> = {
+  C3: 130.81, "C#3": 138.59, D3: 146.83, "D#3": 155.56, E3: 164.81,
+  F3: 174.61, "F#3": 185.0, G3: 196.0, "G#3": 207.65, A3: 220.0,
+  "A#3": 233.08, B3: 246.94,
+  C4: 261.63, "C#4": 277.18, D4: 293.66, "D#4": 311.13, E4: 329.63,
+  F4: 349.23, "F#4": 369.99, G4: 392.0, "G#4": 415.3, A4: 440.0,
+  "A#4": 466.16, B4: 493.88,
+  C5: 523.25, "C#5": 554.37, D5: 587.33, "D#5": 622.25, E5: 659.25,
+  F5: 698.46, "F#5": 739.99, G5: 783.99, "G#5": 830.61, A5: 880.0,
+  "A#5": 932.33, B5: 987.77,
+};
+
+const semitones = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+const chordTypes = ["", "min", "7", "maj7", "m7", "dim", "aug", "sus2", "sus4", "9"];
+
+// Build chord voicings (same as App.tsx for consistency)
+function buildChord(root: string, quality: string): string[] {
+  const intervals: Record<string, number[]> = {
+    "": [0, 4, 7],
+    min: [0, 3, 7],
+    "7": [0, 4, 7, 10],
+    maj7: [0, 4, 7, 11],
+    m7: [0, 3, 7, 10],
+    dim: [0, 3, 6],
+    aug: [0, 4, 8],
+    sus2: [0, 2, 7],
+    sus4: [0, 5, 7],
+    "9": [0, 4, 7, 10, 14],
+  };
+
+  const rootIndex = semitones.indexOf(root);
+  const steps = intervals[quality];
+  if (!steps) return [];
+
+  return steps.map((s) => {
+    const pitchIndex = rootIndex + s;
+    const octaveShift = Math.floor(pitchIndex / 12);
+    const noteName = semitones[pitchIndex % 12];
+    const octave = 3 + octaveShift;
+    return noteName + octave;
+  });
+}
+
+// Generate chord voicings
+const chordVoicings: Record<string, string[]> = {};
+semitones.forEach((root) => {
+  chordTypes.forEach((suffix) => {
+    const notes = buildChord(root, suffix);
+    if (notes.length) {
+      chordVoicings[root + (suffix === "" ? "" : suffix)] = notes;
+    }
+  });
+});
+
+function getChordRoot(chord: string): string {
+  return chord.length >= 2 && (chord[1] === '#' || chord[1] === 'b')
+    ? chord.substring(0, 2)
+    : chord[0];
+}
+
+// Calculate the pitch direction based on root movement (simpler and more predictable)
+function calculateChordDirection(fromChord: string, toChord: string): {
+  direction: 'up' | 'down' | 'neutral';
+  magnitude: number;
+  arrows: string;
+} {
+  const fromRoot = getChordRoot(fromChord);
+  const toRoot = getChordRoot(toChord);
+
+  const fromIndex = semitones.indexOf(fromRoot);
+  const toIndex = semitones.indexOf(toRoot);
+
+  // Calculate shortest distance considering octave wrap
+  const upDistance = (toIndex - fromIndex + 12) % 12;
+  const downDistance = (fromIndex - toIndex + 12) % 12;
+
+  // Choose shortest path
+  if (upDistance === 0) {
+    return { direction: 'neutral', magnitude: 0, arrows: '' };
+  } else if (upDistance <= downDistance) {
+    // Moving up
+    const magnitude = upDistance;
+    let arrows: string;
+    if (magnitude <= 2) arrows = '↑';
+    else if (magnitude <= 4) arrows = '↑↑';
+    else arrows = '↑↑↑';
+    return { direction: 'up', magnitude, arrows };
+  } else {
+    // Moving down
+    const magnitude = downDistance;
+    let arrows: string;
+    if (magnitude <= 2) arrows = '↓';
+    else if (magnitude <= 4) arrows = '↓↓';
+    else arrows = '↓↓↓';
+    return { direction: 'down', magnitude, arrows };
+  }
+}
+
+type EventCallback<T = unknown> = (data: T) => void;
+
+export interface ChordPlayedEvent {
+  chord: string;
+  timestamp: number;
+}
+
+export interface SuggestionsUpdatedEvent {
+  suggestions: Record<string, SuggestionInfo>;
+}
+
+export interface TensionChangedEvent {
+  tension: number;
+}
+
+export interface KeyChangedEvent {
+  key: string;
+  mode: "major" | "minor" | "harmonic-minor";
+}
+
+export class HarmonyEngine {
+  private listeners = new Map<string, Set<EventCallback<unknown>>>();
+  private audioContext: AudioContext | null = null;
+  private isInitialized = false;
+  private initPromise: Promise<void> | null = null;
+
+  private currentContext = {
+    key: 'C',
+    mode: 'major' as 'major' | 'minor' | 'harmonic-minor',
+    lastChord: null as string | null,
+    history: [] as string[]
+  };
+
+  constructor() {
+    // Don't initialize AudioContext in constructor - wait for user interaction
+    this.setupSafariVisibilityHandling();
+  }
+
+  async initialize(): Promise<void> {
+    // Return existing promise if already initializing
+    if (this.initPromise) {
+      return this.initPromise;
+    }
+
+    // Return immediately if already initialized
+    if (this.isInitialized) {
+      return Promise.resolve();
+    }
+
+    this.initPromise = this.initializeInternal();
+    return this.initPromise;
+  }
+
+  private async initializeInternal(): Promise<void> {
+    try {
+      console.log('🎵 Initializing HarmonyEngine...');
+
+      // Create audio context (requires user gesture on first call)
+      if (!this.audioContext) {
+        const AudioContextClass = (window as unknown as {
+          AudioContext: typeof AudioContext;
+          webkitAudioContext: typeof AudioContext;
+        }).AudioContext ||
+        (window as unknown as {
+          AudioContext: typeof AudioContext;
+          webkitAudioContext: typeof AudioContext;
+        }).webkitAudioContext;
+
+        if (!AudioContextClass) {
+          throw new Error('Web Audio API not supported');
+        }
+
+        console.log('🔊 Creating AudioContext...');
+
+        // Create the audio context in a local variable FIRST
+        const audioCtx: AudioContext = new AudioContextClass();
+
+        console.log('🎚️ AudioContext state:', audioCtx.state);
+
+        // Resume if suspended (Safari/Chrome requirement)
+        if (audioCtx.state === 'suspended') {
+          console.log('▶️ Resuming suspended AudioContext...');
+          await audioCtx.resume();
+          console.log('✅ AudioContext resumed');
+        }
+
+        // Verify context is working
+        if (audioCtx.state !== 'running') {
+          console.error('❌ AudioContext failed to start, state:', audioCtx.state);
+          throw new Error(`AudioContext not running: ${audioCtx.state}`);
+        }
+
+        // Simple audio test
+        console.log('🔧 Testing audio capability...');
+        const testOsc = audioCtx.createOscillator();
+        const testGain = audioCtx.createGain();
+        testGain.gain.setValueAtTime(0, audioCtx.currentTime); // Silent test
+        testOsc.connect(testGain).connect(audioCtx.destination);
+        testOsc.start();
+        testOsc.stop(audioCtx.currentTime + 0.01);
+
+        // Wait a moment to see if context stays running
+        await new Promise(resolve => setTimeout(resolve, 50));
+
+        if (audioCtx.state !== 'running') {
+          throw new Error('Context stopped running during test');
+        }
+
+        console.log('✅ Audio context initialized successfully');
+
+        // NOW assign it to the class property after all checks pass
+        this.audioContext = audioCtx;
+      }
+
+      // Simulate loading time for other initialization
+      await new Promise(resolve => setTimeout(resolve, 300));
+
+      this.isInitialized = true;
+      console.log('✅ HarmonyEngine fully initialized');
+
+    } catch (error) {
+      console.error('❌ Failed to initialize HarmonyEngine:', error);
+      this.audioContext = null;
+      this.isInitialized = false;
+      this.initPromise = null;
+      throw error;
+    }
+  }
+
+  private setupSafariVisibilityHandling() {
+    // Listen for page visibility changes (Safari screen lock/unlock)
+    document.addEventListener('visibilitychange', async () => {
+      if (!document.hidden && this.audioContext) {
+        console.log('🔍 Safari: Page became visible, checking audio context...');
+        console.log('🔍 Safari: AudioContext state:', this.audioContext.state);
+
+        // If context is in bad state after becoming visible, force recreation
+        if (this.audioContext.state === 'closed') {
+          console.log('🔄 Safari: Context closed, forcing recreation...');
+          this.audioContext = null;
+          this.isInitialized = false;
+          this.initPromise = null;
+        }
+      }
+    });
+
+    // Also listen for focus events (Safari window focus)
+    window.addEventListener('focus', async () => {
+      if (this.audioContext && this.audioContext.state === 'closed') {
+        console.log('🔄 Safari: Window focused with closed context, forcing recreation...');
+        this.audioContext = null;
+        this.isInitialized = false;
+        this.initPromise = null;
+      }
+    });
+  }
+
+  async playChord(chordName: string): Promise<void> {
+    console.log('🎵 PLAYING CHORD:', chordName);
+
+    try {
+      // Ensure initialization before playing
+      await this.initialize();
+
+      // O(1) lookup for suggestions - no calculation needed!
+      const keyName = `${this.currentContext.key}-${this.currentContext.mode}`;
+      const relationshipData = HARMONIC_RELATIONSHIPS[keyName]?.[chordName];
+
+      // Play audio
+      await this.playAudioChord(chordName);
+
+      // Update context and store the previous chord for direction calculation
+      const previousChord = this.currentContext.lastChord;
+      this.currentContext.lastChord = chordName;
+      this.currentContext.history.push(chordName);
+      if (this.currentContext.history.length > 10) {
+        this.currentContext.history.shift();
+      }
+
+      // Emit events
+      this.emit('chord-played', {
+        chord: chordName,
+        timestamp: Date.now()
+      } as ChordPlayedEvent);
+
+      // Add direction information to suggestions if we have a previous chord
+      const baseSuggestions = relationshipData?.suggestions || {};
+      const suggestionsWithDirection: Record<string, SuggestionInfo> = {};
+
+      if (previousChord) {
+        Object.entries(baseSuggestions).forEach(([suggestionChord, suggestionInfo]) => {
+          const directionInfo = calculateChordDirection(previousChord, suggestionChord);
+          suggestionsWithDirection[suggestionChord] = {
+            ...suggestionInfo,
+            direction: directionInfo.direction,
+            arrows: directionInfo.arrows
+          };
+        });
+      } else {
+        // No previous chord, use suggestions as-is
+        Object.assign(suggestionsWithDirection, baseSuggestions);
+      }
+
+      this.emit('suggestions-updated', {
+        suggestions: suggestionsWithDirection
+      } as SuggestionsUpdatedEvent);
+
+      this.emit('tension-changed', {
+        tension: relationshipData?.tension || 0
+      } as TensionChangedEvent);
+
+    } catch (error) {
+      console.error('❌ Failed to play chord:', error);
+      // Reset on error for next attempt
+      this.audioContext = null;
+      this.isInitialized = false;
+      this.initPromise = null;
+      throw error;
+    }
+  }
+
+  private async playAudioChord(chordName: string): Promise<void> {
+    const notes = chordVoicings[chordName];
+    if (!notes || !this.audioContext) {
+      console.warn(`No voicing or context for chord: ${chordName}`);
+      return;
+    }
+
+    const audioCtx = this.audioContext;
+    const now = audioCtx.currentTime;
+    const noteVolume = Math.min(0.15, 0.5 / notes.length);
+
+    // Create a master gain node
+    const masterGain = audioCtx.createGain();
+    masterGain.gain.setValueAtTime(0.6, now);
+    masterGain.connect(audioCtx.destination);
+
+    // Track oscillators for cleanup
+    const oscillators: OscillatorNode[] = [];
+    let oscillatorsEnded = 0;
+    const totalOscillators = notes.length;
+
+    // Cleanup function when all oscillators end
+    const cleanup = () => {
+      oscillatorsEnded++;
+      console.log(`🧹 Oscillator ended (${oscillatorsEnded}/${totalOscillators})`);
+
+      if (oscillatorsEnded === totalOscillators) {
+        console.log('🧹 All oscillators ended, cleaning up master gain');
+        try {
+          masterGain.disconnect();
+        } catch {
+          // Already disconnected, ignore
+        }
+      }
+    };
+
+    notes.forEach((note, index) => {
+      const freq = noteFrequencies[note];
+      console.log(`🎼 Note ${index + 1}: ${note} = ${freq}Hz`);
+
+      if (!freq) {
+        console.warn(`⚠️ No frequency found for note: ${note}`);
+        return;
+      }
+
+      // Create fresh oscillator (can't reuse)
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      const filter = audioCtx.createBiquadFilter();
+
+      osc.type = "triangle";
+      const detuning = (index - notes.length / 2) * 2;
+      osc.frequency.setValueAtTime(freq, now);
+      osc.detune.setValueAtTime(detuning, now);
+
+      filter.type = "lowpass";
+      filter.frequency.setValueAtTime(1000, now);
+      filter.Q.setValueAtTime(0.5, now);
+
+      gain.gain.setValueAtTime(0, now);
+      gain.gain.linearRampToValueAtTime(noteVolume, now + 0.1);
+      gain.gain.setValueAtTime(noteVolume, now + 0.1);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 2.5);
+
+      // Set up proper cleanup
+      osc.onended = () => {
+        console.log(`🧹 Cleaning up oscillator for ${note}`);
+        try {
+          gain.disconnect();
+          filter.disconnect();
+          osc.disconnect();
+        } catch (error) {
+          // Already disconnected, ignore
+          const errorObj = error as Error;
+          console.log(`⚠️ Cleanup warning for ${note}:`, errorObj.message);
+        }
+        cleanup();
+      };
+
+      osc.connect(filter).connect(gain).connect(masterGain);
+
+      oscillators.push(osc);
+      console.log(`🎶 Starting oscillator for ${note} at ${freq}Hz with volume ${noteVolume}, detune ${detuning}`);
+      osc.start(now);
+      osc.stop(now + 2.5);
+    });
+
+    console.log('✅ All oscillators created and started with proper cleanup!');
+  }
+
+  setKey(key: string, mode: 'major' | 'minor' | 'harmonic-minor'): void {
+    console.log(`🔑 Changing key to ${key} ${mode}`);
+    this.currentContext.key = key;
+    this.currentContext.mode = mode;
+
+    this.emit('key-changed', {
+      key,
+      mode
+    } as KeyChangedEvent);
+  }
+
+  getCurrentKey(): { key: string; mode: 'major' | 'minor' | 'harmonic-minor' } {
+    return {
+      key: this.currentContext.key,
+      mode: this.currentContext.mode
+    };
+  }
+
+  getHistory(): string[] {
+    return [...this.currentContext.history];
+  }
+
+  clearHistory(): void {
+    this.currentContext.history = [];
+    this.currentContext.lastChord = null;
+
+    // Emit events to update UI
+    this.emit('tension-changed', { tension: 0.1 });
+    this.emit('suggestions-updated', { suggestions: {} });
+  }
+
+  // Fast O(1) lookup for chord suggestions
+  getChordSuggestions(lastChord?: string): Record<string, SuggestionInfo> {
+    const chord = lastChord || this.currentContext.lastChord;
+    if (!chord) return {};
+
+    const keyName = `${this.currentContext.key}-${this.currentContext.mode}`;
+    const baseSuggestions = HARMONIC_RELATIONSHIPS[keyName]?.[chord]?.suggestions || {};
+
+    // Add direction information if we have a previous chord
+    const previousChord = this.currentContext.history[this.currentContext.history.length - 2];
+    if (previousChord) {
+      const suggestionsWithDirection: Record<string, SuggestionInfo> = {};
+      Object.entries(baseSuggestions).forEach(([suggestionChord, suggestionInfo]) => {
+        const directionInfo = calculateChordDirection(previousChord, suggestionChord);
+        suggestionsWithDirection[suggestionChord] = {
+          ...suggestionInfo,
+          direction: directionInfo.direction,
+          arrows: directionInfo.arrows
+        };
+      });
+      return suggestionsWithDirection;
+    }
+
+    return baseSuggestions;
+  }
+
+  // Event system
+  on<T = unknown>(event: string, callback: EventCallback<T>): void {
+    if (!this.listeners.has(event)) {
+      this.listeners.set(event, new Set());
+    }
+    this.listeners.get(event)!.add(callback as EventCallback<unknown>);
+  }
+
+  off<T = unknown>(event: string, callback: EventCallback<T>): void {
+    this.listeners.get(event)?.delete(callback as EventCallback<unknown>);
+  }
+
+  private emit(event: string, data: unknown): void {
+    this.listeners.get(event)?.forEach(callback => {
+      try {
+        callback(data);
+      } catch (error) {
+        console.error(`❌ Error in event listener for '${event}':`, error);
+      }
+    });
+  }
+
+  // Cleanup method for component unmount
+  destroy(): void {
+    console.log('🗑️ Destroying HarmonyEngine');
+
+    if (this.audioContext && this.audioContext.state !== 'closed') {
+      this.audioContext.close().catch(err => {
+        console.warn('⚠️ Error closing audio context during destroy:', err);
+      });
+    }
+
+    this.listeners.clear();
+    this.audioContext = null;
+    this.isInitialized = false;
+    this.initPromise = null;
+  }
+
+  // Get debug state
+  getState() {
+    return {
+      isInitialized: this.isInitialized,
+      audioContextState: this.audioContext?.state,
+      currentKey: `${this.currentContext.key}-${this.currentContext.mode}`,
+      history: this.currentContext.history.slice(-5),
+      lastChord: this.currentContext.lastChord
+    };
+  }
+}

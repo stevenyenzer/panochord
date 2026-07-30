@@ -41,18 +41,24 @@ echo "🌐 Uploading to yenzer.net/chords/..."
 read -s -p "Enter FTP password for steven@yenzer.net: " FTP_PASSWORD
 echo ""
 
-# Upload files using lftp
-lftp -c "
+# Write lftp commands to a temp file so the password is never a process argument
+LFTP_SCRIPT=$(mktemp)
+chmod 600 "$LFTP_SCRIPT"
+cat > "$LFTP_SCRIPT" << LFTP_EOF
 set ftp:ssl-allow no
 set ftp:passive-mode yes
-open ftp://steven%40yenzer.net:$FTP_PASSWORD@ftp.yenzer.net
+open -u steven@yenzer.net,$FTP_PASSWORD ftp://ftp.yenzer.net
 cd public_html/chords/
 lcd dist
 mirror --reverse --delete --verbose .
 quit
-"
+LFTP_EOF
 
-if [ $? -eq 0 ]; then
+lftp -f "$LFTP_SCRIPT"
+EXIT_CODE=$?
+rm -f "$LFTP_SCRIPT"
+
+if [ $EXIT_CODE -eq 0 ]; then
     echo "✅ Deployment successful!"
     echo "🌐 Visit: https://yenzer.net/chords/"
     echo "📄 Test file: https://yenzer.net/chords/deployment-test.txt"

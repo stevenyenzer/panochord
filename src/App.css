@@ -40,3 +40,127 @@
 .read-the-docs {
   color: #888;
 }
+
+/* Emotional chord button animations */
+
+/* Tension - trembling/vibrating effect */
+@keyframes tension-tremble {
+  0%, 100% { transform: translateX(0); }
+  25% { transform: translateX(-2px); }
+  75% { transform: translateX(2px); }
+}
+
+/* Strong tension - more intense shake */
+@keyframes high-tension {
+  0%, 100% { transform: translate(0, 0); }
+  10% { transform: translate(-1.5px, -0.5px); }
+  20% { transform: translate(1.5px, 0.5px); }
+  30% { transform: translate(-0.5px, -1.5px); }
+  40% { transform: translate(0.5px, 1.5px); }
+  50% { transform: translate(-1.5px, 0); }
+}
+
+/* Resolution - gentle settling/breathing effect */
+@keyframes resolution-breathe {
+  0%, 100% { transform: scale(1); opacity: 0.9; }
+  50% { transform: scale(1.06); opacity: 1; }
+}
+
+/* Movement/Energy - bouncing */
+@keyframes movement-bounce {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-5px); }
+}
+
+/* Mood shift - subtle rotation/tilt */
+@keyframes mood-shift {
+  0% { transform: rotate(0deg); }
+  25% { transform: rotate(-2deg); }
+  75% { transform: rotate(2deg); }
+  100% { transform: rotate(0deg); }
+}
+
+/* Smooth connection - gentle pulse */
+@keyframes smooth-pulse {
+  0%, 100% {
+    transform: scale(1);
+    box-shadow: 0 0 0 0 rgba(59, 130, 246, 0.4);
+  }
+  50% {
+    transform: scale(1.04);
+    box-shadow: 0 0 0 8px rgba(59, 130, 246, 0);
+  }
+}
+
+/* Surprise/Chromatic - quick attention grab */
+@keyframes surprise-pop {
+  0% { transform: scale(1) rotate(0deg); }
+  50% { transform: scale(1.1) rotate(3deg); }
+  100% { transform: scale(1) rotate(0deg); }
+}
+
+/* Slide up animation for new chord history entries */
+@keyframes slideUp {
+  0% {
+    transform: translateY(20px);
+    opacity: 0;
+  }
+  100% {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+/* Animation classes for easy application */
+.emotion-tension { animation: tension-tremble 0.2s linear infinite !important; }
+.emotion-high-tension { animation: high-tension 0.3s linear infinite !important; }
+.emotion-resolution { animation: resolution-breathe 2s ease-in-out infinite !important; }
+.emotion-movement { animation: movement-bounce 1.5s ease-in-out infinite !important; }
+.emotion-mood-shift { animation: mood-shift 3s ease-in-out infinite !important; }
+.emotion-smooth { animation: smooth-pulse 2s ease-in-out infinite !important; }
+.emotion-surprise { animation: surprise-pop 0.6s ease-out !important; }
+
+/* Respect user preferences for reduced motion */
+@media (prefers-reduced-motion: reduce) {
+  .emotion-tension,
+  .emotion-high-tension,
+  .emotion-resolution,
+  .emotion-movement,
+  .emotion-mood-shift,
+  .emotion-smooth,
+  .emotion-surprise {
+    animation: none;
+  }
+}
+
+/* Rainbow shimmer effect for Panochord title */
+@keyframes rainbow-shimmer {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+.rainbow-shimmer {
+  background: linear-gradient(
+    90deg,
+    #ff0000,
+    #ff7f00,
+    #ffff00,
+    #00ff00,
+    #0000ff,
+    #4b0082,
+    #9400d3,
+    #ff0000
+  );
+  background-size: 200% 100%;
+  background-clip: text;
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: rainbow-shimmer 10s linear infinite;
+}
