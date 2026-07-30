@@ -40,12 +40,16 @@ jobs:
         ssh-keyscan -p 21098 yenzer.net >> ~/.ssh/known_hosts
 
     - name: Deploy with rsync
+      # The destination is relative to the SSH login home, so it must include the
+      # public_html/ prefix to land in the web root. Without it rsync silently
+      # created ~/chords/ and every run reported success while serving nothing.
+      # Keep this path in sync with deploy.sh.
       run: |
         rsync -avz --delete \
           -e "ssh -p 21098" \
           --exclude='.git*' \
           --exclude='node_modules' \
-          dist/ yenzqqrt@yenzer.net:chords/
+          dist/ yenzqqrt@yenzer.net:public_html/chords/
 
     - name: Verify deployment
       run: |
