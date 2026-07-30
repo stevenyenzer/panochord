@@ -321,14 +321,17 @@ function getVisibleRoots(
 }
 
 // Keep audio playback octaves unchanged - create separate display voicing
-function getDisplayVoicing(chord: string): string[] {
-  const playbackNotes = chordVoicings[chord];
-  if (!playbackNotes) return [];
-  return playbackNotes.map(note => {
+// (shown one octave higher so it sits readably on the treble staff)
+function raiseOneOctave(notes: string[]): string[] {
+  return notes.map(note => {
     const noteName = note.slice(0, -1);
-    const octave = parseInt(note.slice(-1)) + 1; // Display one octave higher
+    const octave = parseInt(note.slice(-1)) + 1;
     return noteName + octave;
   });
+}
+
+function getDisplayVoicing(chord: string): string[] {
+  return raiseOneOctave(chordVoicings[chord] ?? []);
 }
 
 // Function to convert note names to VexFlow format - no transposition
@@ -404,19 +407,26 @@ async function createChordStaff(container: HTMLDivElement, chordNotes: string[])
 // React component for chord staff notation.
 // `displayName` is the enharmonically respelled symbol used for the caption;
 // `chordSymbol` stays sharp-spelled because it drives the voicing lookup.
-function ChordStaffNotation({ chordSymbol, displayName, isVisible }: {
+// `getVoicing` supplies the engine's prospective (voice-led) voicing;
+// `voicingContext` is the last played chord, included in the effect deps so an
+// open tooltip re-renders when the voicing context changes underneath it.
+function ChordStaffNotation({ chordSymbol, displayName, isVisible, getVoicing, voicingContext }: {
   chordSymbol: string;
   displayName?: string;
   isVisible: boolean;
+  getVoicing?: (chord: string) => string[];
+  voicingContext?: string | null;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (isVisible && chordSymbol && chordVoicings[chordSymbol] && containerRef.current) {
-      const notes = getDisplayVoicing(chordSymbol); // Use display voicing for correct octaves
+      const notes = getVoicing
+        ? raiseOneOctave(getVoicing(chordSymbol))
+        : getDisplayVoicing(chordSymbol);
       createChordStaff(containerRef.current, notes);
     }
-  }, [chordSymbol, isVisible]);
+  }, [chordSymbol, isVisible, getVoicing, voicingContext]);
 
   if (!isVisible) return null;
 
@@ -633,7 +643,9 @@ const ChordButton = React.memo(({
   onMouseLeave,
   customClassName,
   chromaticInfo,
-  showAnimations
+  showAnimations,
+  getVoicing,
+  voicingContext
 }: {
   chordName: string;
   displayName?: string;
@@ -648,6 +660,8 @@ const ChordButton = React.memo(({
   customClassName?: string;
   chromaticInfo?: ChromaticChordInfo;
   showAnimations?: boolean;
+  getVoicing?: (chord: string) => string[];
+  voicingContext?: string | null;
 }) => {
   const handleClick = React.useCallback(() => onPlay(chordName), [onPlay, chordName]);
   const handleMouseEnter = React.useCallback(() => onMouseEnter(chordName), [onMouseEnter, chordName]);
@@ -725,6 +739,8 @@ const ChordButton = React.memo(({
         chordSymbol={chordName}
         displayName={displayName}
         isVisible={showChordNames && hoveredChord === chordName}
+        getVoicing={getVoicing}
+        voicingContext={voicingContext}
       />
     </div>
   );
@@ -841,6 +857,7 @@ export default function App() {
   const [showAnimations] = useState<boolean>(false); // Hidden for now - to be refined
   const [chordDisplayMode, setChordDisplayMode] = useState<"some" | "more" | "all">("some"); // Default to "some" for beginners
   const [octaveOffset, setOctaveOffset] = useState<number>(0); // -2 to +2 octave offset
+  const [smoothVoicing, setSmoothVoicing] = useState<boolean>(true); // Voice-led voicings; matches engine default
 
   // Mobile detection
   const isMobile = useMemo(() => /iPhone|iPad|iPod|Android/i.test(navigator.userAgent), []);
@@ -980,6 +997,22 @@ export default function App() {
     setOctaveOffset(clampedOffset);
     harmonyEngine.setOctave(clampedOffset);
   }, [octaveOffset, harmonyEngine]);
+
+  const handleSmoothVoicingToggle = useCallback(() => {
+    const newState = !smoothVoicing;
+    setSmoothVoicing(newState);
+    harmonyEngine.setVoiceLeading(newState);
+  }, [smoothVoicing, harmonyEngine]);
+
+  // Stable callback so the notation tooltip can show the voicing a chord
+  // would actually play with, given the previous chord.
+  const getProspectiveVoicing = useCallback(
+    (chord: string) => harmonyEngine.getProspectiveVoicing(chord),
+    [harmonyEngine]
+  );
+
+  // Last played chord — lets open notation tooltips refresh when it changes.
+  const lastPlayedChord = chordHistory.length > 0 ? chordHistory[chordHistory.length - 1].chord : null;
 
   // HarmonyEngine handles key/mode changes via events
 
@@ -1154,6 +1187,8 @@ export default function App() {
                   customClassName={className}
                   chromaticInfo={chordInfo}
                   showAnimations={showAnimations}
+                  getVoicing={getProspectiveVoicing}
+                  voicingContext={lastPlayedChord}
                 />
               );
             });
@@ -1331,6 +1366,20 @@ export default function App() {
           >
             <span className="inline-block min-w-[7rem]">
               {showChordNames ? "🎵 Notation On" : "🎵 Notation Off"}
+            </span>
+          </button>
+
+          <button
+            onClick={handleSmoothVoicingToggle}
+            className={`w-full px-2 py-1 rounded text-xs transition ${
+              smoothVoicing
+                ? "bg-teal-600 hover:bg-teal-500"
+                : "bg-gray-600 hover:bg-gray-500"
+            }`}
+            title="Voice each chord close to the previous one (common tones held, other voices moving minimally) instead of always root position"
+          >
+            <span className="inline-block min-w-[7rem]">
+              {smoothVoicing ? "🎼 Voicing Smooth" : "🎼 Voicing Fixed"}
             </span>
           </button>
 
