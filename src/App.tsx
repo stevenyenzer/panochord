@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect, useCallback, useMemo } from "react";
 import * as React from "react";
 import { HarmonyEngine } from "./audio/HarmonyEngine";
-import type { SuggestionInfo } from "./data/musicTheoryConstants";
+import { DIATONIC_QUALITIES, type SuggestionInfo } from "./data/musicTheoryConstants";
 import './App.css';
 
 // Note frequencies moved to HarmonyEngine
@@ -27,43 +27,69 @@ const devLog = isDev ? (...args: any[]) => console.log(...args) : () => {};
 const semitones = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 const roots = [...semitones];
 
-// Enharmonic spelling maps for proper key-based notation
-const enharmonicMap: Record<string, Record<string, string>> = {
-  // Major keys - use flats for flat keys, sharps for sharp keys
-  "C": {}, // No accidentals needed
-  "C#": {"C#": "C#", "D#": "D#", "F#": "F#", "G#": "G#", "A#": "A#"},
-  "D": {"C#": "C#", "F#": "F#"},
-  "D#": {"C#": "C#", "D#": "D#", "F#": "F#", "G#": "G#", "A#": "A#"}, // Eb major
-  "E": {"C#": "C#", "D#": "D#", "F#": "F#", "G#": "G#"},
-  "F": {"A#": "Bb"},
-  "F#": {"C#": "C#", "D#": "D#", "F#": "F#", "G#": "G#", "A#": "A#"},
-  "G": {"F#": "F#"},
-  "G#": {"C#": "C#", "D#": "D#", "F#": "F#", "G#": "G#"}, // Ab major
-  "A": {"C#": "C#", "F#": "F#", "G#": "G#"},
-  "A#": {"C#": "Db", "D#": "Eb", "F#": "Gb", "G#": "Ab", "A#": "Bb"}, // Bb major
-  "B": {"C#": "C#", "D#": "D#", "F#": "F#", "G#": "G#", "A#": "A#"}
+// ============ ENHARMONIC SPELLING (display layer only) ============
+// The internal representation is sharp-only — every lookup table (semitones,
+// chord voicings, note frequencies, the HarmonyEngine) depends on it. Respelling
+// happens purely on the way to the screen.
+
+// In a flat key, every sharp accidental is respelled as its flat equivalent.
+const FLAT_SPELLINGS: Record<string, string> = {
+  "C#": "Db",
+  "D#": "Eb",
+  "F#": "Gb",
+  "G#": "Ab",
+  "A#": "Bb"
 };
 
-// Helper function to get proper enharmonic spelling for a note in a given key
-function getEnharmonicSpelling(note: string, keyRoot: string): string {
-  const keyMap = enharmonicMap[keyRoot];
-  if (!keyMap) return note;
-  return keyMap[note] || note;
+// Keys notated with flats, by internal (sharp) name.
+// F# is deliberately treated as a sharp key: F# major (6 sharps) is far more
+// common in songwriting than Gb major, and spelling it flat would render Cb as
+// a second B-named note.
+const FLAT_KEYS = new Set(["F", "A#", "D#", "G#", "C#"]);
+
+// How each key is labelled in the key selector. Users expect Eb, not D#.
+const KEY_DISPLAY_NAMES: Record<string, string> = {
+  "C#": "Db",
+  "D#": "Eb",
+  "G#": "Ab",
+  "A#": "Bb"
+};
+
+// Split a chord symbol into its root and quality suffix.
+function splitChordSymbol(chordSymbol: string): { root: string; quality: string } {
+  const root = chordSymbol.length >= 2 && (chordSymbol[1] === '#' || chordSymbol[1] === 'b')
+    ? chordSymbol.substring(0, 2)
+    : chordSymbol[0];
+  return { root, quality: chordSymbol.slice(root.length) };
 }
 
-// Helper function to check if a chord is diatonic (both root AND quality) in the current key
+// Get the proper enharmonic spelling for a note in a given key.
+function getEnharmonicSpelling(note: string, keyRoot: string): string {
+  if (!FLAT_KEYS.has(keyRoot)) return note;
+  return FLAT_SPELLINGS[note] || note;
+}
+
+// Respell a whole chord symbol for display, e.g. ("A#min", "D#") -> "Bbmin".
+function getChordSymbolInKey(chordSymbol: string, keyRoot: string): string {
+  const { root, quality } = splitChordSymbol(chordSymbol);
+  return getEnharmonicSpelling(root, keyRoot) + quality;
+}
+
+// Label for a key in the selector, e.g. "D#" -> "Eb".
+function getKeyDisplayName(keyRoot: string): string {
+  return KEY_DISPLAY_NAMES[keyRoot] || keyRoot;
+}
+
+// Helper function to check if a chord is diatonic (both root AND quality) in the current key.
+// Reads the shared DIATONIC_QUALITIES table, the same one the suggestion engine
+// uses, so "In Key" brightness and the engine's suggestions cannot disagree.
 function isChordDiatonic(
   chordName: string,
   keyRoot: string,
   mode: "major" | "minor",
   scaleMode: "natural" | "harmonic"
 ): boolean {
-  // Extract the root and quality from the chord name
-  const chordRoot = chordName.length >= 2 && (chordName[1] === '#' || chordName[1] === 'b')
-    ? chordName.substring(0, 2)
-    : chordName[0];
-
-  const quality = chordName.slice(chordRoot.length);
+  const { root: chordRoot, quality } = splitChordSymbol(chordName);
 
   // Get the appropriate scale based on mode
   const keyIndex = semitones.indexOf(keyRoot);
@@ -78,50 +104,11 @@ function isChordDiatonic(
   const scaleDegreeIndex = scale.indexOf(chromaticDistance);
   if (scaleDegreeIndex === -1) return false; // Root not in scale
 
-  // Second check: does the quality match what's expected for this scale degree?
-  // Define expected qualities for each scale degree
-  let expectedQualities: string[];
+  // Second check: is the quality diatonic on that scale degree?
+  const modeKey = mode === "major" ? "major" :
+                  (scaleMode === "harmonic" ? "harmonic-minor" : "minor");
 
-  if (mode === "major") {
-    // Major scale: I, ii, iii, IV, V, vi, vii°
-    const majorQualities = [
-      ["", "7", "maj7"],           // I - major triad, dominant 7th, major 7th
-      ["min", "m7"],                // ii - minor triad, minor 7th
-      ["min", "m7"],                // iii - minor triad, minor 7th
-      ["", "7", "maj7"],           // IV - major triad, dominant 7th, major 7th
-      ["", "7"],                    // V - major triad, dominant 7th
-      ["min", "m7"],                // vi - minor triad, minor 7th
-      ["dim"]                       // vii° - diminished
-    ];
-    expectedQualities = majorQualities[scaleDegreeIndex] || [];
-  } else if (scaleMode === "harmonic") {
-    // Harmonic minor: i, ii°, III+, iv, V, VI, vii°
-    const harmonicMinorQualities = [
-      ["min", "m7"],                // i - minor triad, minor 7th
-      ["dim"],                      // ii° - diminished
-      ["", "maj7", "aug"],         // III - can be major or augmented
-      ["min", "m7"],                // iv - minor triad, minor 7th
-      ["", "7"],                    // V - major triad (raised 7th), dominant 7th
-      ["", "maj7"],                 // VI - major triad, major 7th
-      ["dim"]                       // vii° - diminished (raised 7th)
-    ];
-    expectedQualities = harmonicMinorQualities[scaleDegreeIndex] || [];
-  } else {
-    // Natural minor: i, ii°, III, iv, v, VI, VII
-    const minorQualities = [
-      ["min", "m7"],                // i - minor triad, minor 7th
-      ["dim"],                      // ii° - diminished
-      ["", "maj7"],                 // III - major triad, major 7th
-      ["min", "m7"],                // iv - minor triad, minor 7th
-      ["min", "m7"],                // v - minor triad, minor 7th (natural minor)
-      ["", "maj7"],                 // VI - major triad, major 7th
-      ["", "7"]                     // VII - major triad, dominant 7th
-    ];
-    expectedQualities = minorQualities[scaleDegreeIndex] || [];
-  }
-
-  // Check if the chord quality matches expected qualities for this scale degree
-  return expectedQualities.includes(quality);
+  return (DIATONIC_QUALITIES[modeKey]?.[scaleDegreeIndex + 1] || []).includes(quality);
 }
 
 // chord suffixes under each roman numeral
@@ -514,8 +501,14 @@ async function createChordStaff(container: HTMLDivElement, chordNotes: string[])
   }
 }
 
-// React component for chord staff notation
-function ChordStaffNotation({ chordSymbol, isVisible }: { chordSymbol: string; isVisible: boolean }) {
+// React component for chord staff notation.
+// `displayName` is the enharmonically respelled symbol used for the caption;
+// `chordSymbol` stays sharp-spelled because it drives the voicing lookup.
+function ChordStaffNotation({ chordSymbol, displayName, isVisible }: {
+  chordSymbol: string;
+  displayName?: string;
+  isVisible: boolean;
+}) {
   const containerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -529,7 +522,9 @@ function ChordStaffNotation({ chordSymbol, isVisible }: { chordSymbol: string; i
 
   return (
     <div className="absolute bottom-full mb-2 left-1/2 transform -translate-x-1/2 bg-white rounded-lg shadow-lg border border-gray-300 p-2 z-10">
-      <div className="text-xs text-gray-600 mb-1 text-center">{getChordDisplayName(chordSymbol)}</div>
+      <div className="text-xs text-gray-600 mb-1 text-center">
+        {getChordDisplayName(displayName || chordSymbol)}
+      </div>
       <div ref={containerRef} className="chord-staff-container"></div>
     </div>
   );
@@ -537,18 +532,7 @@ function ChordStaffNotation({ chordSymbol, isVisible }: { chordSymbol: string; i
 
 // Function to get readable chord name
 function getChordDisplayName(chordSymbol: string): string {
-  // Extract root and suffix
-  let root = '';
-  let suffix = '';
-
-  // Check for sharp/flat in root
-  if (chordSymbol.length >= 2 && (chordSymbol[1] === '#' || chordSymbol[1] === 'b')) {
-    root = chordSymbol.substring(0, 2);
-    suffix = chordSymbol.substring(2);
-  } else {
-    root = chordSymbol[0];
-    suffix = chordSymbol.substring(1);
-  }
+  const { root, quality: suffix } = splitChordSymbol(chordSymbol);
 
   // Map suffixes to readable names
   const suffixNames: Record<string, string> = {
@@ -919,36 +903,54 @@ function getChordButtonStyle(
 
   const { type, priority } = suggestion;
 
-  devLog('🎨 Button style for', chordName, ':', type, priority, 'diatonic:', isDiatonic);
-
-  // Base colors by type and priority - keep suggestion styling clean
-  const baseColors = {
+  // Suggestions are shown as coloured *outlines* at three brightness levels, and
+  // the fill stays gray for every button. Recolouring the fill fought the
+  // gray-fill + opacity-for-diatonic system: a coloured fill at 50% opacity read
+  // as a different colour rather than as "out of key".
+  const suggestionRings = {
     functional: {
-      primary: "bg-red-600 hover:bg-red-500 ring-2 ring-red-400",
-      secondary: "bg-red-700 hover:bg-red-600",
-      tertiary: "bg-red-800 hover:bg-red-700"
+      primary: "ring-2 ring-red-400",
+      secondary: "ring-2 ring-red-600",
+      tertiary: "ring-2 ring-red-800"
     },
     "voice-leading": {
-      primary: "bg-blue-600 hover:bg-blue-500 ring-2 ring-blue-400",
-      secondary: "bg-blue-700 hover:bg-blue-600",
-      tertiary: "bg-blue-800 hover:bg-blue-700"
+      primary: "ring-2 ring-blue-400",
+      secondary: "ring-2 ring-blue-600",
+      tertiary: "ring-2 ring-blue-800"
     },
     chromatic: {
-      primary: "bg-yellow-600 hover:bg-yellow-500",
-      secondary: "bg-yellow-700 hover:bg-yellow-600",
-      tertiary: "bg-yellow-800 hover:bg-yellow-700"
+      primary: "ring-2 ring-yellow-400",
+      secondary: "ring-2 ring-yellow-600",
+      tertiary: "ring-2 ring-yellow-800"
     },
     modal: {
-      primary: "bg-purple-600 hover:bg-purple-500",
-      secondary: "bg-purple-700 hover:bg-purple-600",
-      tertiary: "bg-purple-800 hover:bg-purple-700"
+      primary: "ring-2 ring-purple-400",
+      secondary: "ring-2 ring-purple-600",
+      tertiary: "ring-2 ring-purple-800"
     }
   };
 
-  const baseStyle = baseColors[type as keyof typeof baseColors]?.[priority] || "bg-gray-700 hover:bg-gray-600";
+  const ringStyle = suggestionRings[type]?.[priority] || "";
 
-  // Apply opacity for non-diatonic chords with suggestions
-  return `${baseStyle} ${opacityClass}`;
+  return `bg-gray-700 hover:bg-gray-600 ${ringStyle} ${opacityClass}`;
+}
+
+// Plain-language explanation of a suggestion, shown as the badge's tooltip.
+// The short badge codes (I→IV, ~2, ½, bVII) are compact by necessity; this is
+// where they get spelled out for a songwriter who doesn't read theory shorthand.
+function getSuggestionTooltip(suggestion: SuggestionInfo): string {
+  switch (suggestion.type) {
+    case 'functional':
+      return `${suggestion.label} — a standard chord progression`;
+    case 'voice-leading':
+      return `shares ${suggestion.commonTones ?? 2} notes with the previous chord`;
+    case 'chromatic':
+      return 'half-step approach — a step above or below the last chord';
+    case 'modal':
+      return `${suggestion.label} — borrowed from a parallel scale`;
+    default:
+      return 'musical suggestion';
+  }
 }
 
 // Performance: Memoized chord components to prevent unnecessary re-renders
@@ -1002,8 +1004,7 @@ function getEmotionalAnimation(suggestion: SuggestionInfo | undefined): {
 
   if (suggestion.type === 'voice-leading') {
     // Smooth voice leading with common tones
-    const commonTones = parseInt(suggestion.label?.replace('CT', '') || '0');
-    if (commonTones >= 2) {
+    if ((suggestion.commonTones ?? 0) >= 2) {
       return {
         animationClass: 'emotion-smooth',
         icon: '~' // Flowing
@@ -1040,8 +1041,7 @@ function getEmotionalFeeling(suggestion: SuggestionInfo | undefined): string {
   }
 
   if (suggestion.type === 'voice-leading') {
-    const commonTones = parseInt(suggestion.label?.replace('CT', '') || '0');
-    if (commonTones >= 2) return 'Smooth Connection';
+    if ((suggestion.commonTones ?? 0) >= 2) return 'Smooth Connection';
   }
 
   if (suggestion.type === 'chromatic') return 'Surprise Turn';
@@ -1105,9 +1105,14 @@ const ChordButton = React.memo(({
 
   return (
     <div className="relative">
+      {/* onClick only — wiring onTouchStart as well made every tap on a touch
+          device fire twice (touchstart plus the synthesized click), which played
+          the chord twice, double-entered the history and recalculated
+          suggestions twice. HarmonyEngine creates/resumes its AudioContext
+          synchronously inside playChord and separately listens for touchend to
+          unlock audio, so onClick alone satisfies iOS Safari's gesture rules. */}
       <button
         onClick={handleClick}
-        onTouchStart={handleClick}
         onMouseEnter={handleMouseEnter}
         onMouseLeave={onMouseLeave}
         className={(() => {
@@ -1163,9 +1168,11 @@ const ChordButton = React.memo(({
           {displayName || chordName}
         </span>
 
-        {/* Function label on top-right */}
+        {/* Function label on top-right, with a plain-language tooltip */}
         {suggestionsEnabled && suggestion && suggestion.label && (
-          <span className={`
+          <span
+            title={getSuggestionTooltip(suggestion)}
+            className={`
             absolute -top-2 -right-1 text-xs px-1 rounded
             ${suggestion.type === 'functional' ? 'bg-red-900 text-red-200' :
               suggestion.type === 'voice-leading' ? 'bg-blue-900 text-blue-200' :
@@ -1175,10 +1182,10 @@ const ChordButton = React.memo(({
             {suggestion.label}
           </span>
         )}
-        {/* DEBUG: Missing label case - moved to useEffect for debugging */}
       </button>
       <ChordStaffNotation
         chordSymbol={chordName}
+        displayName={displayName}
         isVisible={showChordNames && hoveredChord === chordName}
       />
     </div>
@@ -1191,6 +1198,8 @@ interface ChordHistoryEntry {
   chord: string;
   timestamp: number;
   id: string;
+  /** Key the chord was played in, so its spelling stays correct if the key changes. */
+  keyRoot: string;
 }
 
 // Legend component to explain color coding
@@ -1284,24 +1293,28 @@ function SuggestionLegend({ visible }: { visible: boolean }) {
         </div>
       </div>
 
-      {/* Color legend - compact vertical layout */}
-      <div className="space-y-1">
+      {/* Color legend - swatches mirror the button rendering: gray fill,
+          coloured outline. */}
+      <div className="space-y-1.5">
         <div className="font-semibold text-gray-300 mb-1">Suggestions:</div>
-        <div className="flex items-center gap-1.5">
-          <div className="w-2.5 h-2.5 bg-red-600 rounded flex-shrink-0"></div>
+        <div className="flex items-center gap-2">
+          <div className="w-2.5 h-2.5 bg-gray-700 rounded ring-2 ring-red-400 flex-shrink-0"></div>
           <span className="text-xs">Functional</span>
         </div>
-        <div className="flex items-center gap-1.5">
-          <div className="w-2.5 h-2.5 bg-blue-600 rounded flex-shrink-0"></div>
+        <div className="flex items-center gap-2">
+          <div className="w-2.5 h-2.5 bg-gray-700 rounded ring-2 ring-blue-400 flex-shrink-0"></div>
           <span className="text-xs">Voice Lead</span>
         </div>
-        <div className="flex items-center gap-1.5">
-          <div className="w-2.5 h-2.5 bg-yellow-600 rounded flex-shrink-0"></div>
+        <div className="flex items-center gap-2">
+          <div className="w-2.5 h-2.5 bg-gray-700 rounded ring-2 ring-yellow-400 flex-shrink-0"></div>
           <span className="text-xs">Chromatic</span>
         </div>
-        <div className="flex items-center gap-1.5">
-          <div className="w-2.5 h-2.5 bg-purple-600 rounded flex-shrink-0"></div>
+        <div className="flex items-center gap-2">
+          <div className="w-2.5 h-2.5 bg-gray-700 rounded ring-2 ring-purple-400 flex-shrink-0"></div>
           <span className="text-xs">Modal</span>
+        </div>
+        <div className="text-xs text-gray-500 pt-1">
+          Brighter outline = stronger suggestion. Hover a badge for what it means.
         </div>
       </div>
     </div>
@@ -1365,11 +1378,13 @@ export default function App() {
       setActiveChord(chord);
       setTimeout(() => setActiveChord(null), 250);
 
-      // Add to chord history
+      // Add to chord history. Capture the key from the engine rather than React
+      // state so the spelling is right even if the key changes later.
       const newEntry: ChordHistoryEntry = {
         chord,
         timestamp,
-        id: crypto.randomUUID()
+        id: crypto.randomUUID(),
+        keyRoot: harmonyEngine.getCurrentKey().key
       };
 
       setChordHistory(prev => [...prev, newEntry].slice(-10)); // Limit history size
@@ -1509,11 +1524,25 @@ export default function App() {
     [selectedKey, mode]
   );
 
-  // Memoize visible roots computation
-  const visibleRoots = useMemo(
-    () => getVisibleRoots(selectedKey, mode, scaleMode, chordDisplayMode),
-    [selectedKey, mode, scaleMode, chordDisplayMode]
-  );
+  // Roots referenced by the current suggestions.
+  const suggestedRoots = useMemo(() => {
+    if (!makeSuggestions) return [];
+    return [...new Set(Object.keys(chordSuggestions).map(name => splitChordSymbol(name).root))];
+  }, [makeSuggestions, chordSuggestions]);
+
+  // Memoize visible roots computation.
+  // When suggestions are on, the suggested roots are unioned into the visible set
+  // so every suggestion the engine emits is actually on screen and clickable.
+  // Chromatic (half-step) and modal (borrowed) suggestions land on non-diatonic
+  // roots that "Some"/"More" would otherwise hide, which meant the legend
+  // advertised colours the user could never encounter. Added roots keep the
+  // existing 50%-opacity out-of-key treatment.
+  const visibleRoots = useMemo(() => {
+    const baseRoots = getVisibleRoots(selectedKey, mode, scaleMode, chordDisplayMode);
+    if (suggestedRoots.length === 0) return baseRoots;
+    return [...new Set([...baseRoots, ...suggestedRoots])]
+      .sort((a, b) => semitones.indexOf(a) - semitones.indexOf(b));
+  }, [selectedKey, mode, scaleMode, chordDisplayMode, suggestedRoots]);
 
   // Filter chromatic mapping based on display mode
   const filteredChromaticMapping = useMemo(
@@ -1608,7 +1637,21 @@ export default function App() {
             // Get proper enharmonic spelling for display
             const displayRoot = getEnharmonicSpelling(root, selectedKey);
 
-            return activeChordTypes.map((suffix) => {
+            // Companion to the visibleRoots union above: a suggestion can also
+            // name a *quality* the current display mode hides (e.g. the
+            // augmented III+ in harmonic minor). Add just those buttons on just
+            // this root, rather than a whole extra column for every root.
+            const extraSuggestedTypes = makeSuggestions
+              ? [...new Set(
+                  Object.keys(chordSuggestions)
+                    .map(name => splitChordSymbol(name))
+                    .filter(parsed => parsed.root === root)
+                    .map(parsed => parsed.quality)
+                    .filter(quality => !activeChordTypes.includes(quality))
+                )]
+              : [];
+
+            return [...activeChordTypes, ...extraSuggestedTypes].map((suffix) => {
               const chordName = root + (suffix === "" ? "" : suffix);
               const displayChordName = displayRoot + (suffix === "" ? "" : suffix);
               if (!chordVoicings[chordName]) return null;
@@ -1713,9 +1756,11 @@ export default function App() {
               }}
               className="w-full px-2 py-1 text-sm rounded bg-gray-700 border border-gray-600"
             >
+              {/* Value stays the internal sharp name; the label is the spelling
+                  a musician expects (Eb rather than D#). */}
               {roots.map((r) => (
                 <option key={r} value={r}>
-                  {r}
+                  {getKeyDisplayName(r)}
                 </option>
               ))}
             </select>
@@ -1888,6 +1933,7 @@ export default function App() {
                 const reverseIndex = chordHistory.length - 1 - index;
                 const opacity = Math.max(0.1, 1 - (reverseIndex * 0.12));
                 const isNewest = index === chordHistory.length - 1;
+                const entryDisplayName = getChordSymbolInKey(entry.chord, entry.keyRoot);
 
                 return (
                   <div key={entry.id} className="relative">
@@ -1901,14 +1947,15 @@ export default function App() {
                         opacity,
                         transform: `translateY(${reverseIndex * 2}px)` // Slight stagger effect
                       }}
-                      title={showChordNames && !hoveredHistoryId ? getChordDisplayName(entry.chord) : undefined}
+                      title={showChordNames && !hoveredHistoryId ? getChordDisplayName(entryDisplayName) : undefined}
                       onMouseEnter={() => setHoveredHistoryId(entry.id)}
                       onMouseLeave={() => setHoveredHistoryId(null)}
                     >
-                      {entry.chord}
+                      {entryDisplayName}
                     </div>
                     <ChordStaffNotation
                       chordSymbol={entry.chord}
+                      displayName={entryDisplayName}
                       isVisible={showChordNames && hoveredHistoryId === entry.id}
                     />
                   </div>

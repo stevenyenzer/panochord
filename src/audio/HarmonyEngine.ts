@@ -3,6 +3,7 @@ import {
   SCALES,
   FUNCTIONAL_PROGRESSIONS,
   BORROWED_CHORDS,
+  DIATONIC_QUALITIES,
   NOTE_FREQUENCIES,
   SEMITONES,
   type SuggestionInfo
@@ -395,7 +396,7 @@ export class HarmonyEngine {
     this.addBorrowedChordSuggestions(suggestions, fromChord, context);
 
     // 4. Add chromatic neighbors if space remains
-    this.addChromaticSuggestions(suggestions, fromChord, context);
+    this.addChromaticSuggestions(suggestions, fromChord);
 
     const elapsed = performance.now() - startTime;
     if (elapsed > 10) {
@@ -410,69 +411,33 @@ export class HarmonyEngine {
     fromChord: string,
     context: MusicContext
   ): void {
-    devLog('🔧 addFunctionalSuggestions called for:', fromChord, 'in', context.key, context.mode);
-
     const fromRoot = this.getChordRoot(fromChord);
     const fromDegree = this.getScaleDegree(fromRoot, context.key, context.mode);
 
-    devLog('  From root:', fromRoot, 'From degree:', fromDegree);
-
     if (fromDegree === -1) {
-      devLog('  ⚠️ Not diatonic, returning early');
       return; // Not diatonic
     }
 
     const progressions = FUNCTIONAL_PROGRESSIONS[context.mode as keyof typeof FUNCTIONAL_PROGRESSIONS];
-    if (!progressions) {
-      devLog('  ⚠️ No progressions found for mode:', context.mode);
-      return;
-    }
-
-    devLog('  Found', progressions.length, 'progressions to check');
+    if (!progressions) return;
 
     progressions.forEach(({ from, to, label, score }) => {
-      devLog('  Checking progression:', from, '→', to, '(' + label + ')');
+      if (from !== fromDegree) return;
 
-      if (from === fromDegree) {
-        devLog('    ✅ Match! Processing progression', label);
-        const targetRoot = this.getDiatonicRoot(to, context.key, context.mode);
-        const targetChords = this.getCommonChordTypes(to, context.mode);
+      const targetRoot = this.getDiatonicRoot(to, context.key, context.mode);
 
-        devLog('    Target root:', targetRoot, 'Target chord types:', targetChords);
+      this.getCommonChordTypes(to, context.mode).forEach(type => {
+        const chordName = targetRoot + type;
 
-        targetChords.forEach(type => {
-          const chordName = targetRoot + type;
-          devLog('    Creating suggestion:', chordName, 'with label', label);
-
-          // SPECIAL DEBUG FOR V→vi
-          if (label === 'V→vi') {
-            devLog('🎯 SPECIAL V→vi DEBUG:', {
-              fromDegree,
-              targetRoot,
-              type,
-              chordName,
-              willAdd: !suggestions[chordName] || suggestions[chordName].score < score
-            });
-          }
-
-          if (!suggestions[chordName] || suggestions[chordName].score < score) {
-            suggestions[chordName] = {
-              type: 'functional',
-              score: score,
-              label: label,
-              priority: 'primary'
-            };
-            devLog('    ✅ Added suggestion:', chordName);
-
-            // SPECIAL DEBUG FOR V→vi AMIN
-            if (label === 'V→vi' && chordName === 'Amin') {
-              devLog('🎯 SUCCESS: V→vi created Amin suggestion!', suggestions[chordName]);
-            }
-          } else {
-            devLog('    ⚠️ Skipped (already exists or lower score)');
-          }
-        });
-      }
+        if (!suggestions[chordName] || suggestions[chordName].score < score) {
+          suggestions[chordName] = {
+            type: 'functional',
+            score: score,
+            label: label,
+            priority: 'primary'
+          };
+        }
+      });
     });
   }
 
@@ -483,15 +448,20 @@ export class HarmonyEngine {
   ): void {
     const diatonicRoots = this.getDiatonicRoots(context.key, context.mode);
 
-    diatonicRoots.forEach(root => {
-      ['', 'min', '7', 'maj7', 'm7'].forEach(type => {
+    diatonicRoots.forEach((root, index) => {
+      // Only try qualities that are genuinely diatonic on this degree. Offering
+      // every quality on every diatonic root produced "smooth voice-leading"
+      // suggestions that were simultaneously flagged out-of-key (e.g. D7 or
+      // Dmaj7 in C major). The chromatic and modal categories cover the
+      // out-of-key options; voice-leading stays in key.
+      this.getCommonChordTypes(index + 1, context.mode).forEach(type => {
         const targetChord = root + type;
 
+        // Don't suggest the chord that was just played as the next chord
+        if (targetChord === fromChord) return;
+
         // Skip if already suggested as functional
-        if (suggestions[targetChord]) {
-          devLog('🚫 Voice-leading: Skipping', targetChord, '(already has', suggestions[targetChord].type, 'suggestion)');
-          return;
-        }
+        if (suggestions[targetChord]) return;
 
         const commonTones = this.getCommonToneCount(fromChord, targetChord);
 
@@ -499,8 +469,9 @@ export class HarmonyEngine {
           suggestions[targetChord] = {
             type: 'voice-leading',
             score: 0.7 + (commonTones * 0.05),
-            label: `${commonTones}CT`,
-            priority: 'secondary'
+            label: `~${commonTones}`,
+            priority: 'secondary',
+            commonTones
           };
         }
       });
@@ -515,15 +486,15 @@ export class HarmonyEngine {
     const borrowedChords = BORROWED_CHORDS[context.mode as keyof typeof BORROWED_CHORDS];
     if (!borrowedChords) return;
 
-    borrowedChords.forEach(({ degree, quality, label, score }) => {
+    borrowedChords.forEach(({ semitoneOffset, quality, label, score }) => {
       const keyIndex = SEMITONES.indexOf(context.key);
-      const rootIndex = (keyIndex + degree) % 12;
+      const rootIndex = (keyIndex + semitoneOffset) % 12;
       const root = SEMITONES[rootIndex];
       const chordName = root + (quality === 'minor' ? 'min' : '');
 
       if (!suggestions[chordName]) {
         suggestions[chordName] = {
-          type: 'borrowed',
+          type: 'modal',
           score: score,
           label: label,
           priority: 'tertiary'
@@ -534,8 +505,7 @@ export class HarmonyEngine {
 
   private addChromaticSuggestions(
     suggestions: Record<string, SuggestionInfo>,
-    fromChord: string,
-    _context: MusicContext
+    fromChord: string
   ): void {
     const fromRoot = this.getChordRoot(fromChord);
     const fromIndex = SEMITONES.indexOf(fromRoot);
@@ -549,39 +519,19 @@ export class HarmonyEngine {
         suggestions[root] = {
           type: 'chromatic',
           score: 0.4,
-          label: 'chr',
+          label: '½',
           priority: 'tertiary'
         };
       }
     });
   }
 
+  // Which chord qualities are diatonic on a given scale degree.
+  // Reads the shared DIATONIC_QUALITIES table so the engine's idea of "in key"
+  // can never drift from the UI's "In Key" brightness check.
   private getCommonChordTypes(degree: number, mode: string): string[] {
-    if (mode === 'major') {
-      switch (degree) {
-        case 1: case 4: case 5: return ['', '7', 'maj7']; // Major chords (I, IV, V)
-        case 2: case 3: case 6: return ['min', 'm7']; // Minor chords (ii, iii, vi)
-        case 7: return ['dim']; // Diminished (vii°)
-        default: return [''];
-      }
-    } else if (mode === 'harmonic-minor') {
-      switch (degree) {
-        case 1: case 4: return ['min', 'm7']; // Minor chords (i, iv)
-        case 5: return ['', '7', 'maj7']; // Major V chord in harmonic minor
-        case 3: return ['aug', '']; // Augmented III in harmonic minor
-        case 6: return ['', 'maj7']; // Major VI
-        case 7: return ['dim']; // Diminished vii° (leading tone)
-        case 2: return ['dim']; // Diminished ii°
-        default: return ['min'];
-      }
-    } else { // natural minor
-      switch (degree) {
-        case 1: case 4: case 5: return ['min', 'm7']; // Minor chords (i, iv, v)
-        case 3: case 6: case 7: return ['', 'maj7']; // Major chords (III, VI, VII)
-        case 2: return ['dim']; // Diminished (ii°)
-        default: return ['min'];
-      }
-    }
+    const qualities = DIATONIC_QUALITIES[mode] ?? DIATONIC_QUALITIES.major;
+    return qualities[degree] ?? [];
   }
 
   private getDiatonicRoots(keyRoot: string, mode: string): string[] {
@@ -630,6 +580,16 @@ export class HarmonyEngine {
   async playChord(chordName: string): Promise<void> {
     devLog('🎵 PLAYING CHORD:', chordName);
 
+    // The engine's lookup tables (SEMITONES, CHORD_INTERVALS, NOTE_FREQUENCIES)
+    // are sharp-spelled only. Enharmonic respelling is a display-layer concern —
+    // a flat-spelled name reaching here would silently resolve to index -1.
+    if (isDev && chordName[1] === 'b') {
+      devWarn(
+        `⚠️ Flat-spelled chord "${chordName}" reached the engine. ` +
+        'Engine inputs must use sharp spelling; respell for display only.'
+      );
+    }
+
     try {
       // CRITICAL FOR SAFARI: Create AudioContext synchronously if needed
       if (!this.audioContext) {
@@ -644,7 +604,9 @@ export class HarmonyEngine {
         }
 
         // Create context synchronously
-        const AudioContextClass = (window as any).AudioContext || (window as any).webkitAudioContext;
+        const AudioContextClass =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
         if (!AudioContextClass) {
           throw new Error('Web Audio API not supported');
         }
