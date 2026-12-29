@@ -1,6 +1,7 @@
-import { useState, useRef, useEffect, useCallback, useMemo } from "react";
+import { useState, useRef, useEffect, useLayoutEffect, useCallback, useMemo } from "react";
 import * as React from "react";
-import { HarmonyEngine } from "./audio/HarmonyEngine";
+import { createPortal } from "react-dom";
+import { HarmonyEngine, type ChordPlayedEvent } from "./audio/HarmonyEngine";
 import { DIATONIC_QUALITIES, type SuggestionInfo } from "./data/musicTheoryConstants";
 import './App.css';
 
@@ -448,33 +449,68 @@ async function createChordStaff(
 // `getVoicing` supplies the engine's prospective (voice-led) voicing;
 // `voicingContext` is the last played chord, included in the effect deps so an
 // open tooltip re-renders when the voicing context changes underneath it.
-function ChordStaffNotation({ chordSymbol, displayName, isVisible, getVoicing, voicingContext }: {
+// `voicing` is an exact set of notes to show instead (used by the history).
+function ChordStaffNotation({ chordSymbol, displayName, isVisible, getVoicing, voicingContext, voicing }: {
   chordSymbol: string;
   displayName?: string;
   isVisible: boolean;
   getVoicing?: (chord: string) => string[];
   voicingContext?: string | null;
+  voicing?: string[];
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const anchorRef = useRef<HTMLSpanElement>(null);
+  const popupRef = useRef<HTMLDivElement>(null);
+
+  // Place the popup above its chord, or below when there is no room above, and
+  // keep it inside the window.
+  useLayoutEffect(() => {
+    const anchor = anchorRef.current?.parentElement;
+    const popup = popupRef.current;
+    if (!isVisible || !anchor || !popup) return;
+
+    const margin = 8;
+    const chordRect = anchor.getBoundingClientRect();
+    const { offsetWidth: width, offsetHeight: height } = popup;
+
+    const above = chordRect.top - height - margin;
+    const top = above >= margin
+      ? above
+      : Math.min(chordRect.bottom + margin, window.innerHeight - height - margin);
+    const centered = chordRect.left + chordRect.width / 2 - width / 2;
+    const left = Math.max(margin, Math.min(centered, window.innerWidth - width - margin));
+
+    popup.style.top = `${top}px`;
+    popup.style.left = `${left}px`;
+  }, [isVisible]);
 
   useEffect(() => {
     if (isVisible && chordSymbol && chordVoicings[chordSymbol] && containerRef.current) {
-      const notes = getVoicing
-        ? raiseOneOctave(getVoicing(chordSymbol))
-        : getDisplayVoicing(chordSymbol);
+      const sounded = voicing ?? getVoicing?.(chordSymbol);
+      const notes = sounded ? raiseOneOctave(sounded) : getDisplayVoicing(chordSymbol);
       createChordStaff(containerRef.current, notes, splitChordSymbol(displayName || chordSymbol).root);
     }
-  }, [chordSymbol, displayName, isVisible, getVoicing, voicingContext]);
+  }, [chordSymbol, displayName, isVisible, getVoicing, voicingContext, voicing]);
 
   if (!isVisible) return null;
 
   return (
-    <div className="absolute bottom-full mb-2 left-1/2 transform -translate-x-1/2 bg-white rounded-lg shadow-lg border border-gray-300 p-2 z-10">
-      <div className="text-xs text-gray-600 mb-1 text-center">
-        {getChordDisplayName(displayName || chordSymbol)}
-      </div>
-      <div ref={containerRef} className="chord-staff-container"></div>
-    </div>
+    <>
+      <span ref={anchorRef} hidden />
+      {/* Rendered on <body> so no scrolling panel can clip it */}
+      {createPortal(
+        <div
+          ref={popupRef}
+          className="fixed top-0 left-0 z-50 pointer-events-none bg-white rounded-lg shadow-lg border border-gray-300 p-2"
+        >
+          <div className="text-xs text-gray-600 mb-1 text-center">
+            {getChordDisplayName(displayName || chordSymbol)}
+          </div>
+          <div ref={containerRef} className="chord-staff-container w-[150px] h-[120px]"></div>
+        </div>,
+        document.body
+      )}
+    </>
   );
 }
 
@@ -722,7 +758,7 @@ const ChordButton = React.memo(({
         onClick={handleClick}
         onMouseEnter={handleMouseEnter}
         onMouseLeave={onMouseLeave}
-        className={`px-3 py-2 rounded-lg text-base font-semibold border border-transparent relative ${
+        className={`w-full min-h-11 px-0.5 text-[13px] md:w-auto md:min-h-0 md:px-3 md:text-base py-2 rounded-lg font-semibold border border-transparent relative ${
           useAnimation ? animationClass : 'transition'
         } ${isActive ? "bg-blue-500 scale-95" : buttonStyle}`}
         title={
@@ -794,6 +830,8 @@ interface ChordHistoryEntry {
   keyRoot: string;
   /** Mode it was played in — spelling depends on it (Eb major vs D# minor). */
   keyMode: "major" | "minor";
+  /** The notes that were actually played, so notation matches the sound. */
+  voicing: string[];
 }
 
 // Legend component to explain color coding
@@ -815,7 +853,7 @@ function ThreeWayToggle({
           key={option.value}
           onClick={() => onChange(option.value)}
           className={`
-            flex-1 px-2 py-1.5 rounded transition-colors text-xs font-medium
+            flex-1 px-2 py-3 md:py-1.5 rounded transition-colors text-xs font-medium
             ${value === option.value
               ? 'bg-blue-600 text-white'
               : 'bg-gray-700 text-gray-400 hover:bg-gray-600 hover:text-gray-200'
@@ -897,6 +935,28 @@ export default function App() {
   const [octaveOffset, setOctaveOffset] = useState<number>(0); // -2 to +2 octave offset
   const [smoothVoicing, setSmoothVoicing] = useState<boolean>(true); // Voice-led voicings; matches engine default
 
+  const [showControls, setShowControls] = useState<boolean>(false); // Phones only: the controls panel starts closed
+  const historyListRef = useRef<HTMLDivElement>(null);
+
+  // Keep the newest chord in view: at the bottom of the sidebar list, or at the
+  // left of the strip on phones.
+  useEffect(() => {
+    historyListRef.current?.scrollTo({ top: historyListRef.current.scrollHeight, left: 0 });
+  }, [chordHistory, makeSuggestions]); // Suggest shows the legend, which resizes the list
+
+  // The notation popup is fixed in place, so close it when anything scrolls.
+  useEffect(() => {
+    if (!hoveredChord && !hoveredHistoryId) return;
+    const closePopups = (event: Event) => {
+      // Playing a chord scrolls the history list by itself; that isn't the user moving away
+      if (event.target === historyListRef.current) return;
+      setHoveredChord(null);
+      setHoveredHistoryId(null);
+    };
+    window.addEventListener('scroll', closePopups, { capture: true, passive: true });
+    return () => window.removeEventListener('scroll', closePopups, { capture: true });
+  }, [hoveredChord, hoveredHistoryId]);
+
   // Mobile detection
   const isMobile = useMemo(() => /iPhone|iPad|iPod|Android/i.test(navigator.userAgent), []);
 
@@ -928,7 +988,7 @@ export default function App() {
 
   // Connect HarmonyEngine events to React state
   useEffect(() => {
-    const handleChordPlayed = ({ chord, timestamp }: { chord: string; timestamp: number }) => {
+    const handleChordPlayed = ({ chord, timestamp, voicing }: ChordPlayedEvent) => {
       devLog('🎵 React received chord played event:', chord);
       setActiveChord(chord);
       setTimeout(() => setActiveChord(null), 250);
@@ -940,7 +1000,8 @@ export default function App() {
         timestamp,
         id: crypto.randomUUID(),
         keyRoot: harmonyEngine.getCurrentKey().key,
-        keyMode: harmonyEngine.getCurrentKey().mode === 'major' ? 'major' : 'minor'
+        keyMode: harmonyEngine.getCurrentKey().mode === 'major' ? 'major' : 'minor',
+        voicing
       };
 
       setChordHistory(prev => [...prev, newEntry].slice(-10)); // Limit history size
@@ -965,14 +1026,14 @@ export default function App() {
     };
 
     // Register event listeners
-    harmonyEngine.on<{ chord: string; timestamp: number }>('chord-played', handleChordPlayed);
+    harmonyEngine.on<ChordPlayedEvent>('chord-played', handleChordPlayed);
     harmonyEngine.on<{ suggestions: Record<string, SuggestionInfo> }>('suggestions-updated', handleSuggestionsUpdated);
     harmonyEngine.on<{ key: string; mode: 'major' | 'minor' | 'harmonic-minor' }>('key-changed', handleKeyChanged);
 
     // Cleanup on unmount
     return () => {
       devLog('🧹 Cleaning up HarmonyEngine event listeners');
-      harmonyEngine.off<{ chord: string; timestamp: number }>('chord-played', handleChordPlayed);
+      harmonyEngine.off<ChordPlayedEvent>('chord-played', handleChordPlayed);
       harmonyEngine.off<{ suggestions: Record<string, SuggestionInfo> }>('suggestions-updated', handleSuggestionsUpdated);
       harmonyEngine.off<{ key: string; mode: 'major' | 'minor' | 'harmonic-minor' }>('key-changed', handleKeyChanged);
       harmonyEngine.destroy();
@@ -1139,9 +1200,9 @@ export default function App() {
   }, [filteredChromaticMapping, chordDisplayMode, chromaticMapping]);
 
   return (
-    <div className="flex min-h-screen bg-gray-900 text-white">
+    <div className="flex flex-col md:flex-row min-h-screen bg-gray-900 text-white">
       {/* Main content */}
-      <div className="flex-1 flex flex-col items-center p-4 pt-8 min-w-0">
+      <div className="flex-1 flex flex-col items-center p-2 pt-4 md:p-4 md:pt-8 min-w-0">
 
         {/* Chromatic integration - all 12 roots with visual hierarchy */}
         {(() => {
@@ -1230,7 +1291,7 @@ export default function App() {
 
           // Use memoized groupedChordRows from above
           return (
-            <div className="space-y-4 max-w-6xl flex flex-col items-center">
+            <div className="space-y-4 w-full md:w-auto max-w-6xl flex flex-col items-center">
               {groupedChordRows.map((group, i) => (
                 <div key={i} className="text-center w-full">
                   <h2 className="text-lg font-semibold mb-2 text-gray-300">
@@ -1238,7 +1299,9 @@ export default function App() {
                     {group.chromatic.some(c => c.borrowedFrom === "neapolitan") && " / bII"}
                     {group.chromatic.some(c => c.borrowedFrom === "parallel_minor" && c.root === semitones[(semitones.indexOf(group.primary.root) - 1 + 12) % 12]) && " / bIII"}
                   </h2>
-                  <div className="flex flex-wrap gap-2 justify-center items-center">
+                  <div className={`grid ${
+                    chordDisplayMode === "some" ? "grid-cols-3" : "grid-cols-5"
+                  } gap-x-1.5 gap-y-2.5 md:flex md:flex-wrap md:gap-2 md:justify-center md:items-center`}>
                     {/* Render all chromatic neighbors first */}
                     {group.chromatic.filter(c => semitones.indexOf(c.root) < semitones.indexOf(group.primary.root))
                       .map(chromatic =>
@@ -1261,15 +1324,26 @@ export default function App() {
         })()}
       </div>
 
-      {/* Chord History Sidebar */}
-      <div className="w-48 min-w-48 max-w-48 bg-gray-800 border-l border-gray-700 p-4 overflow-y-auto flex-shrink-0">
+      {/* Controls and history: a bar pinned to the top on phones, a sidebar that
+          stays in view from the md breakpoint up */}
+      <div className="order-first md:order-none sticky top-0 z-20 w-full max-h-[85dvh] md:w-48 md:h-dvh md:max-h-none md:flex md:flex-col bg-gray-800 border-b md:border-b-0 md:border-l border-gray-700 px-3 py-2 md:p-4 overflow-y-auto flex-shrink-0">
         {/* Panochord Title */}
-        <h1 className="text-2xl font-bold mb-4 text-center rainbow-shimmer">Panochord</h1>
+        <div className="flex items-center justify-between mb-2 md:block md:mb-4">
+          <h1 className="text-2xl font-bold text-center rainbow-shimmer">Panochord</h1>
+          <button
+            onClick={() => setShowControls(!showControls)}
+            aria-expanded={showControls}
+            aria-controls="panochord-controls"
+            className="md:hidden min-h-11 px-4 rounded text-sm bg-gray-700 hover:bg-gray-600"
+          >
+            {showControls ? "Done" : "Controls"}
+          </button>
+        </div>
 
         {/* Settings at top of sidebar */}
-        <div className="mb-4 space-y-2">
+        <div className="mb-2 md:mb-4 space-y-2">
           {/* Key and mode selectors */}
-          <div className="space-y-2">
+          <div className="flex gap-2 md:block md:space-y-2">
             <select
               value={selectedKey}
               onChange={(e) => {
@@ -1283,7 +1357,7 @@ export default function App() {
                 // Update engine - this will trigger key-changed event
                 harmonyEngine.setKey(newKey, engineMode);
               }}
-              className="w-full px-2 py-1 text-sm rounded bg-gray-700 border border-gray-600"
+              className="w-full min-w-0 min-h-11 md:min-h-0 px-2 py-1 text-base md:text-sm rounded bg-gray-700 border border-gray-600"
             >
               {/* Value stays the internal sharp name; the label is the spelling
                   a musician expects (Eb rather than D#). */}
@@ -1307,7 +1381,7 @@ export default function App() {
                 // Update engine - this will trigger key-changed event
                 harmonyEngine.setKey(selectedKey, engineMode);
               }}
-              className="w-full px-2 py-1 text-sm rounded bg-gray-700 border border-gray-600"
+              className="w-full min-w-0 min-h-11 md:min-h-0 px-2 py-1 text-base md:text-sm rounded bg-gray-700 border border-gray-600"
             >
               <option value="major">Major</option>
               <option value="minor">Minor</option>
@@ -1327,7 +1401,7 @@ export default function App() {
                   // Update engine - this will trigger key-changed event
                   harmonyEngine.setKey(selectedKey, engineMode);
                 }}
-                className="w-full px-2 py-1 text-sm rounded bg-gray-700 border border-gray-600"
+                className="w-full min-w-0 min-h-11 md:min-h-0 px-2 py-1 text-base md:text-sm rounded bg-gray-700 border border-gray-600"
               >
                 <option value="natural">Natural</option>
                 <option value="harmonic">Harmonic</option>
@@ -1335,6 +1409,7 @@ export default function App() {
             )}
           </div>
 
+          <div id="panochord-controls" className={`${showControls ? '' : 'hidden'} md:block space-y-2`}>
           {/* Main chord display toggle with 3-way switch */}
           <div className="p-2 bg-gray-700 rounded">
             <ThreeWayToggle
@@ -1359,7 +1434,7 @@ export default function App() {
               <button
                 onClick={() => handleOctaveChange(-1)}
                 disabled={octaveOffset <= -2}
-                className={`px-2 py-1 rounded text-xs font-bold transition ${
+                className={`min-w-11 min-h-11 md:min-w-0 md:min-h-0 px-2 py-1 rounded text-xs font-bold transition ${
                   octaveOffset <= -2
                     ? 'bg-gray-600 text-gray-500 cursor-not-allowed'
                     : 'bg-gray-600 hover:bg-gray-500 text-white'
@@ -1376,7 +1451,7 @@ export default function App() {
               <button
                 onClick={() => handleOctaveChange(1)}
                 disabled={octaveOffset >= 2}
-                className={`px-2 py-1 rounded text-xs font-bold transition ${
+                className={`min-w-11 min-h-11 md:min-w-0 md:min-h-0 px-2 py-1 rounded text-xs font-bold transition ${
                   octaveOffset >= 2
                     ? 'bg-gray-600 text-gray-500 cursor-not-allowed'
                     : 'bg-gray-600 hover:bg-gray-500 text-white'
@@ -1391,7 +1466,7 @@ export default function App() {
           {/* Other toggle buttons */}
           <button
             onClick={() => setShowChordNames(!showChordNames)}
-            className={`w-full px-2 py-1 rounded text-xs transition ${
+            className={`w-full min-h-11 md:min-h-0 px-2 py-1 rounded text-sm md:text-xs transition ${
               showChordNames
                 ? "bg-green-600 hover:bg-green-500"
                 : "bg-gray-600 hover:bg-gray-500"
@@ -1405,7 +1480,7 @@ export default function App() {
 
           <button
             onClick={handleSmoothVoicingToggle}
-            className={`w-full px-2 py-1 rounded text-xs transition ${
+            className={`w-full min-h-11 md:min-h-0 px-2 py-1 rounded text-sm md:text-xs transition ${
               smoothVoicing
                 ? "bg-teal-600 hover:bg-teal-500"
                 : "bg-gray-600 hover:bg-gray-500"
@@ -1419,7 +1494,7 @@ export default function App() {
 
           <button
             onClick={handleSuggestionsToggle}
-            className={`w-full px-2 py-1 rounded text-xs transition ${
+            className={`w-full min-h-11 md:min-h-0 px-2 py-1 rounded text-sm md:text-xs transition ${
               makeSuggestions
                 ? "bg-purple-600 hover:bg-purple-500"
                 : "bg-gray-600 hover:bg-gray-500"
@@ -1446,31 +1521,31 @@ export default function App() {
             </span>
           </button>
           */}
-        </div>
 
-        {/* Color Key / Legend */}
-        <div className="mb-4 pb-4 border-b border-gray-700">
+          {/* Color Key / Legend */}
           <SuggestionLegend visible={makeSuggestions} />
+          </div>
         </div>
 
-        {/* History section */}
-        <div className="flex items-center justify-between mb-4">
-          <h3 className="text-lg font-semibold text-gray-300">History</h3>
+        {/* History section: one scrolling line on phones, newest first */}
+        <div className="flex items-center gap-2 md:contents">
+        <div className="flex items-center flex-shrink-0 md:justify-between md:mb-2 md:pt-4 md:border-t border-gray-700">
+          <h3 className="text-sm md:text-lg font-semibold text-gray-300">History</h3>
           {chordHistory.length > 0 && (
             <button
               onClick={clearHistory}
-              className="text-xs text-gray-400 hover:text-gray-200 px-2 py-1 rounded hover:bg-gray-700 transition"
+              className="text-xs text-gray-400 hover:text-gray-200 px-2 min-h-11 md:min-h-0 md:py-1 rounded hover:bg-gray-700 transition"
               title="Clear history"
             >
               Clear
             </button>
           )}
         </div>
-        <div className="relative">
+        <div ref={historyListRef} className="relative flex-1 min-w-0 overflow-x-auto md:min-h-28 md:overflow-x-hidden md:overflow-y-auto">
           {chordHistory.length === 0 ? (
-            <p className="text-gray-500 text-sm">No chords played yet</p>
+            <p className="text-gray-400 text-sm py-3 md:py-0 text-left md:text-center">No chords played yet</p>
           ) : (
-            <div className="space-y-2">
+            <div className="flex flex-row-reverse justify-end gap-2 md:block md:space-y-2 md:pb-5">
               {chordHistory.map((entry, index) => {
                 // Calculate opacity based on position from end (newest = 1, oldest = 0.1)
                 const reverseIndex = chordHistory.length - 1 - index;
@@ -1482,14 +1557,14 @@ export default function App() {
                   <div key={entry.id} className="relative">
                     <div
                       className={`
-                        p-2 rounded bg-gray-700 text-center text-sm font-medium
-                        transform transition-all duration-300 ease-out
+                        px-3 py-2 md:p-2 rounded bg-gray-700 text-center text-sm font-medium whitespace-nowrap
+                        md:translate-y-[var(--stagger)] transition-all duration-300 ease-out
                         ${isNewest ? 'animate-[slideUp_0.3s_ease-out]' : ''}
                       `}
                       style={{
                         opacity,
-                        transform: `translateY(${reverseIndex * 2}px)` // Slight stagger effect
-                      }}
+                        '--stagger': `${reverseIndex * 2}px` // Slight stagger effect
+                      } as React.CSSProperties}
                       title={showChordNames && !hoveredHistoryId ? getChordDisplayName(entryDisplayName) : undefined}
                       onMouseEnter={() => setHoveredHistoryId(entry.id)}
                       onMouseLeave={() => setHoveredHistoryId(null)}
@@ -1499,6 +1574,7 @@ export default function App() {
                     <ChordStaffNotation
                       chordSymbol={entry.chord}
                       displayName={entryDisplayName}
+                      voicing={entry.voicing}
                       isVisible={showChordNames && hoveredHistoryId === entry.id}
                     />
                   </div>
@@ -1506,6 +1582,7 @@ export default function App() {
               })}
             </div>
           )}
+        </div>
         </div>
       </div>
 

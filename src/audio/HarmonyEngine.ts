@@ -107,6 +107,8 @@ type EventCallback<T = unknown> = (data: T) => void;
 export interface ChordPlayedEvent {
   chord: string;
   timestamp: number;
+  /** The notes as voiced, without the octave offset — for the notation display. */
+  voicing: string[];
 }
 
 export interface SuggestionsUpdatedEvent {
@@ -779,7 +781,8 @@ export class HarmonyEngine {
       // Emit events
       this.emit('chord-played', {
         chord: chordName,
-        timestamp: Date.now()
+        timestamp: Date.now(),
+        voicing: pitchesToNotes(voicingPitches)
       } as ChordPlayedEvent);
 
       // Add direction information to suggestions if we have a previous chord
