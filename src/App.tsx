@@ -135,7 +135,7 @@ const chordTypes = ["", "min", "7", "maj7", "m7", "dim", "aug", "sus2", "sus4", 
 // roman numeral mappings
 const romanNumeralsMajor = ["I", "ii", "iii", "IV", "V", "vi", "vii°"];
 const romanNumeralsMinor = ["i", "ii°", "III", "iv", "v", "VI", "VII"];
-// const romanNumeralsHarmonicMinor = ["i", "ii°", "III+", "iv", "V", "VI", "vii°"]; // Unused with chromatic integration
+const romanNumeralsHarmonicMinor = ["i", "ii°", "III+", "iv", "V", "VI", "vii°"];
 
 // scale degrees for major and natural minor
 const majorScale = [0, 2, 4, 5, 7, 9, 11];
@@ -193,9 +193,16 @@ interface ChromaticChordInfo {
 }
 
 // Helper to generate chromatic mapping for any key
-function generateChromaticMapping(keyRoot: string, mode: "major" | "minor"): ChromaticChordInfo[] {
+function generateChromaticMapping(
+  keyRoot: string,
+  mode: "major" | "minor",
+  scaleMode: "natural" | "harmonic"
+): ChromaticChordInfo[] {
   const keyIndex = semitones.indexOf(keyRoot);
-  const scale = mode === "major" ? majorScale : minorScale;
+  const isHarmonic = scaleMode === "harmonic";
+  const scale = mode === "major" ? majorScale : (isHarmonic ? harmonicMinorScale : minorScale);
+  const numerals = mode === "major" ? romanNumeralsMajor :
+                   (isHarmonic ? romanNumeralsHarmonicMinor : romanNumeralsMinor);
 
   return semitones.map((root, i) => {
     const chromaticDistance = (i - keyIndex + 12) % 12;
@@ -238,9 +245,7 @@ function generateChromaticMapping(keyRoot: string, mode: "major" | "minor"): Chr
       root,
       isDiatonic,
       scaleDegree: isDiatonic ? scaleDegreeIndex + 1 : undefined,
-      romanNumeral: isDiatonic ?
-        (mode === "major" ? romanNumeralsMajor[scaleDegreeIndex] : romanNumeralsMinor[scaleDegreeIndex])
-        : undefined,
+      romanNumeral: isDiatonic ? numerals[scaleDegreeIndex] : undefined,
       borrowedFrom,
       chromaticFunction,
       secondaryDominantOf
@@ -334,16 +339,43 @@ function getDisplayVoicing(chord: string): string[] {
   return raiseOneOctave(chordVoicings[chord] ?? []);
 }
 
-// Function to convert note names to VexFlow format - no transposition
-function noteToVexFlow(note: string): string {
-  // Convert from our format (e.g., "C#4") to VexFlow format (e.g., "c#/4")
-  const noteName = note.slice(0, -1).toLowerCase(); // Remove octave, make lowercase
-  const octave = note.slice(-1); // No +1 here - use actual octave
-  return `${noteName}/${octave}`;
+const NOTE_LETTERS = ["C", "D", "E", "F", "G", "A", "B"];
+
+// Letters above the root for each interval in semitones: a minor or major third
+// is always two letters up, any fifth is four, any seventh is six.
+const LETTER_STEPS: Record<number, number> = {
+  0: 0, 2: 1, 3: 2, 4: 2, 5: 3, 6: 4, 7: 4, 8: 4, 10: 6, 11: 6
+};
+
+// Spell a chord tone for the staff from its role in the chord, so G minor reads
+// G Bb D rather than G A# D. Takes a sharp-spelled note (e.g. "A#4") and the
+// root as displayed; returns a VexFlow key (e.g. "bb/4") and its accidental.
+function spellChordNote(note: string, displayRoot: string): { key: string; accidental: string } {
+  const pitchClass = semitones.indexOf(note.slice(0, -1));
+  const pitch = parseInt(note.slice(-1)) * 12 + pitchClass;
+
+  const rootOffset = displayRoot[1] === "#" ? 1 : displayRoot[1] === "b" ? -1 : 0;
+  const rootPitchClass = semitones.indexOf(displayRoot[0]) + rootOffset;
+  const interval = (pitchClass - rootPitchClass + 12) % 12;
+
+  const letterIndex = NOTE_LETTERS.indexOf(displayRoot[0]) + LETTER_STEPS[interval];
+  const letter = NOTE_LETTERS[letterIndex % 7];
+
+  // Signed distance from the natural letter: -2 (double flat) to 2 (double sharp)
+  const alteration = (pitchClass - semitones.indexOf(letter) + 18) % 12 - 6;
+  const accidental = (alteration < 0 ? "b" : "#").repeat(Math.abs(alteration));
+
+  // Octave belongs to the letter, not the sound: B#3 is the same pitch as C4
+  const octave = Math.floor((pitch - alteration) / 12);
+  return { key: `${letter.toLowerCase()}${accidental}/${octave}`, accidental };
 }
 
 // Function to create staff notation for a chord with dynamic import
-async function createChordStaff(container: HTMLDivElement, chordNotes: string[]): Promise<void> {
+async function createChordStaff(
+  container: HTMLDivElement,
+  chordNotes: string[],
+  displayRoot: string
+): Promise<void> {
   if (!container || chordNotes.length === 0) return;
 
   // Clear previous content and show loading
@@ -356,7 +388,10 @@ async function createChordStaff(container: HTMLDivElement, chordNotes: string[])
   try {
     // Dynamically import VexFlow components
     const VexFlow = await import('vexflow');
-    const { Renderer, Stave, StaveNote, Voice, Formatter } = VexFlow;
+    const { Accidental, Renderer, Stave, StaveNote, Voice, Formatter } = VexFlow;
+
+    // Layout measures glyphs, so wait for the music font or the clef and notes overlap
+    await document.fonts.ready;
 
     // Clear loading message
     while (container.firstChild) container.removeChild(container.firstChild);
@@ -372,15 +407,18 @@ async function createChordStaff(container: HTMLDivElement, chordNotes: string[])
     stave.setContext(context).draw();
 
     // Convert chord notes to VexFlow format and create notes
-    const vexFlowNotes = chordNotes.map(noteToVexFlow);
+    const spelledNotes = chordNotes.map(note => spellChordNote(note, displayRoot));
 
     // Create a chord (multiple notes at same time)
-    const notes = [
-      new StaveNote({
-        keys: vexFlowNotes,
-        duration: 'q'
-      })
-    ];
+    const staveNote = new StaveNote({
+      keys: spelledNotes.map(note => note.key),
+      duration: 'q'
+    });
+    // VexFlow only draws accidentals that are added explicitly
+    spelledNotes.forEach(({ accidental }, index) => {
+      if (accidental) staveNote.addModifier(new Accidental(accidental), index);
+    });
+    const notes = [staveNote];
 
     // Create voice and add notes - VexFlow needs proper time signature handling
     const voice = new Voice({ numBeats: 1, beatValue: 4 });
@@ -424,9 +462,9 @@ function ChordStaffNotation({ chordSymbol, displayName, isVisible, getVoicing, v
       const notes = getVoicing
         ? raiseOneOctave(getVoicing(chordSymbol))
         : getDisplayVoicing(chordSymbol);
-      createChordStaff(containerRef.current, notes);
+      createChordStaff(containerRef.current, notes, splitChordSymbol(displayName || chordSymbol).root);
     }
-  }, [chordSymbol, isVisible, getVoicing, voicingContext]);
+  }, [chordSymbol, displayName, isVisible, getVoicing, voicingContext]);
 
   if (!isVisible) return null;
 
@@ -981,14 +1019,10 @@ export default function App() {
 
   // Simplified suggestion toggle - HarmonyEngine handles everything
   const handleSuggestionsToggle = useCallback(() => {
-    const newState = !makeSuggestions;
-    setMakeSuggestions(newState);
-
-    if (!newState) {
-      // Clear suggestions when disabled
-      setChordSuggestions({});
-    }
-  }, [makeSuggestions]);
+    // Suggestions are only hidden while off, not cleared, so turning them back on
+    // shows them for the last chord right away.
+    setMakeSuggestions(prev => !prev);
+  }, []);
 
   const handleOctaveChange = useCallback((delta: number) => {
     const newOffset = octaveOffset + delta;
@@ -1021,12 +1055,12 @@ export default function App() {
   // Memoize chromatic mapping to avoid recalculation on every render
   const chromaticMapping = useMemo(
     () => {
-      const mapping = generateChromaticMapping(selectedKey, mode);
+      const mapping = generateChromaticMapping(selectedKey, mode, scaleMode);
       // Rotate the mapping so the selected key is at index 0 (I chord at top)
       const keyIndex = semitones.indexOf(selectedKey);
       return [...mapping.slice(keyIndex), ...mapping.slice(0, keyIndex)];
     },
-    [selectedKey, mode]
+    [selectedKey, mode, scaleMode]
   );
 
   // Roots referenced by the current suggestions.
@@ -1230,7 +1264,7 @@ export default function App() {
       {/* Chord History Sidebar */}
       <div className="w-48 min-w-48 max-w-48 bg-gray-800 border-l border-gray-700 p-4 overflow-y-auto flex-shrink-0">
         {/* Panochord Title */}
-        <h1 className="text-base font-bold mb-4 text-center rainbow-shimmer">Panochord</h1>
+        <h1 className="text-2xl font-bold mb-4 text-center rainbow-shimmer">Panochord</h1>
 
         {/* Settings at top of sidebar */}
         <div className="mb-4 space-y-2">

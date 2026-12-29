@@ -893,6 +893,12 @@ export class HarmonyEngine {
       key,
       mode
     } as KeyChangedEvent);
+
+    // Suggestions depend on the key, so recompute them for the last chord
+    // (empty when nothing has been played yet).
+    this.emit('suggestions-updated', {
+      suggestions: this.getChordSuggestions()
+    } as SuggestionsUpdatedEvent);
   }
 
   getCurrentKey(): { key: string; mode: 'major' | 'minor' | 'harmonic-minor' } {
